@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Edge of Chaos - Particle Life Terrarium</title>
+<meta name="description" content="Interactive 2D Particle Life terrarium featuring 6 self-organizing universes discovered automatically at the edge of chaos.">
+<meta property="og:title" content="Edge of Chaos - Particle Life Terrarium">
+<meta property="og:description" content="Six artificial ecosystems that emerged spontaneously from 36 numbers and Newton's laws with friction.">
+<meta property="og:image" content="https://villhard.github.io/edge-of-chaos/atlas.png">
+<style>
+  :root {
+    --bg: #06080d;
+    --panel: rgba(10, 14, 24, 0.78);
+    --border: rgba(148, 174, 220, 0.14);
+    --text: #dce6f5;
+    --muted: #7f91ad;
+    --accent: #38e0c7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    user-select: none;
+  }
+  canvas {
+    display: block; width: 100%; height: 100%;
+    cursor: crosshair;
+  }
+  .hud {
+    position: fixed; top: 16px; right: 16px; width: 300px;
+    background: var(--panel);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px 16px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    transition: transform 0.22s ease, opacity 0.22s ease;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+  .hud.collapsed {
+    transform: translateX(calc(100% + 24px));
+    opacity: 0; pointer-events: none;
+  }
+  .toggle-btn {
+    position: fixed; top: 16px; right: 16px; z-index: 10;
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 7px 11px; font-size: 12px; letter-spacing: 0.04em;
+    cursor: pointer; backdrop-filter: blur(12px);
+    display: none;
+  }
+  .toggle-btn.visible { display: block; }
+  .header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 10px;
+  }
+  .title {
+    font-size: 13px; font-weight: 600; letter-spacing: 0.06em;
+    text-transform: uppercase; color: #f0f5ff;
+  }
+  .icon-btn {
+    background: transparent; border: none; color: var(--muted);
+    cursor: pointer; font-size: 15px; padding: 2px 6px; border-radius: 6px;
+  }
+  .icon-btn:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+  .preset-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+    margin-bottom: 10px;
+  }
+  .preset-btn {
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 7px 8px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .preset-btn:hover { background: rgba(255, 255, 255, 0.07); }
+  .preset-btn.active {
+    border-color: var(--accent);
+    background: rgba(56, 224, 199, 0.1);
+  }
+  .preset-name { display: block; font-size: 12px; font-weight: 600; }
+  .preset-tag { display: block; font-size: 10px; color: var(--muted); margin-top: 2px; }
+  .note {
+    font-size: 11.5px; line-height: 1.45; color: #9fb0ca;
+    margin-bottom: 12px; min-height: 34px;
+  }
+  .section-label {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--muted); margin-bottom: 6px;
+    display: flex; justify-content: space-between;
+  }
+  .matrix-wrap {
+    display: grid; grid-template-columns: 14px repeat(6, 1fr);
+    gap: 3px; align-items: center; margin-bottom: 12px;
+  }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%; margin: auto;
+  }
+  .cell {
+    height: 24px; border-radius: 4px;
+    border: 1px solid rgba(255,255,255,0.06);
+    cursor: pointer; font-size: 9px;
+    display: flex; align-items: center; justify-content: center;
+    color: rgba(255,255,255,0.85);
+    font-variant-numeric: tabular-nums;
+    transition: transform 0.08s;
+  }
+  .cell:hover { transform: scale(1.08); border-color: rgba(255,255,255,0.35); }
+  .actions {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    margin-bottom: 12px;
+  }
+  .btn {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border); border-radius: 7px;
+    color: var(--text); font-size: 11px; padding: 6px 4px;
+    cursor: pointer; transition: background 0.15s;
+  }
+  .btn:hover { background: rgba(255, 255, 255, 0.11); }
+  .slider-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin-bottom: 7px; font-size: 11px; color: var(--muted);
+  }
+  .slider-row input { flex: 1; accent-color: var(--accent); }
+  .slider-val { width: 34px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+  .hint {
+    font-size: 10.5px; color: var(--muted); margin-top: 8px;
+    border-top: 1px solid var(--border); padding-top: 8px;
+    line-height: 1.4;
+  }
+  .badge {
+    position: fixed; bottom: 14px; left: 16px;
+    font-size: 11px; color: rgba(160, 180, 210, 0.55);
+    letter-spacing: 0.04em; pointer-events: none;
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<button class="toggle-btn" id="openHud">Controls</button>
+<div class="badge" id="stats"></div>
+
+<div class="hud" id="hud">
+  <div class="header">
+    <span class="title">Edge of Chaos</span>
+    <button class="icon-btn" id="closeHud" title="Hide panel">×</button>
+  </div>
+
+  <div class="preset-grid" id="presets"></div>
+  <div class="note" id="presetNote"></div>
+
+  <div class="section-label">
+    <span>Interaction Matrix</span>
+    <span>click: cycle</span>
+  </div>
+  <div class="matrix-wrap" id="matrix"></div>
+
+  <div class="actions">
+    <button class="btn" id="btnMutate">Mutate</button>
+    <button class="btn" id="btnRandom">Random</button>
+    <button class="btn" id="btnReset">Respawn</button>
+    <button class="btn" id="btnPause">Pause</button>
+  </div>
+
+  <div class="slider-row">
+    <span>Trails</span>
+    <input type="range" id="slTrail" min="0.04" max="0.45" step="0.01" value="0.16">
+    <span class="slider-val" id="valTrail">0.16</span>
+  </div>
+  <div class="slider-row">
+    <span>Friction</span>
+    <input type="range" id="slFric" min="0.70" max="0.94" step="0.01" value="0.84">
+    <span class="slider-val" id="valFric">0.84</span>
+  </div>
+  <div class="slider-row">
+    <span>Force</span>
+    <input type="range" id="slForce" min="0.30" max="1.60" step="0.05" value="0.85">
+    <span class="slider-val" id="valForce">0.85</span>
+  </div>
+
+  <div class="hint">
+    Drag on canvas to attract particles. Hold Shift or right-drag to repel.
+  </div>
+</div>
+
+<script>
+const COLORS = [
+  "#fa526b", // coral crimson
+  "#38e0c7", // electric cyan
+  "#fac73d", // amber gold
+  "#9470fa", // ultraviolet
+  "#5cf075", // biolum green
+  "#f58fe0", // orchid pink
+];
+
+// PRESETS_START
+const PRESETS = [
+  {
+    name: "Diatoma Cosmica",
+    tag: "seed 147 · shells & probes",
+    note: "Crystalline multi-layered diatoms alongside paired 3-stage rockets gliding across empty space.",
+    matrix: [[0.340,0.000,-0.874,0.571,-0.292,0.000],[0.350,0.658,0.928,-0.482,-0.409,-0.866],[-0.074,-0.987,0.889,-0.694,0.000,-0.502],[0.414,-0.748,0.815,0.631,0.210,0.000],[0.000,0.000,-0.835,0.000,0.809,0.000],[0.570,0.306,-0.536,-0.564,0.000,0.796]]
+  },
+  {
+    name: "Trilobita Glider",
+    tag: "seed 23 · 3-segment ships",
+    note: "Cohesive multi-species gliders (coral-cyan-violet) cruising past armored comet cells.",
+    matrix: [[0.547,0.221,-0.419,0.000,0.000,-0.418],[0.000,0.694,0.646,0.392,0.000,0.000],[-0.358,-0.915,0.861,-0.811,-0.386,-0.648],[0.000,0.044,0.392,0.515,0.871,-0.390],[0.561,-0.593,0.000,-0.838,0.515,-0.680],[-0.874,-0.851,-0.593,-0.547,0.825,0.349]]
+  },
+  {
+    name: "Ciliata Violacea",
+    tag: "seed 150 · ciliated cells",
+    note: "Violet spherical eukaryotes fringed with green cilia orbiting unstable glowing cores.",
+    matrix: [[0.000,0.569,0.000,-0.558,-0.958,0.000],[0.000,0.752,0.793,-0.738,0.972,0.000],[0.000,0.950,-0.892,-0.548,0.000,0.862],[0.659,-0.854,0.000,0.887,0.000,0.000],[0.352,0.888,-0.732,0.534,-0.605,0.662],[-0.879,0.000,0.000,-0.707,-0.730,0.636]]
+  },
+  {
+    name: "Medusa Abyssalis",
+    tag: "seed 48 · deep-sea reef",
+    note: "Chiral predator-prey ring producing tentacled jellyfish, siphonophores, and darting shoals.",
+    matrix: [[0.776,0.972,0.322,-0.116,0.184,-0.302],[-0.877,0.326,0.636,0.074,-0.069,-0.136],[-0.547,-0.626,0.339,0.559,0.519,0.395],[-0.226,0.068,-0.512,0.599,0.719,0.322],[0.375,0.178,0.314,-0.787,0.648,0.901],[0.813,-0.503,0.052,-0.494,-0.806,0.553]]
+  },
+  {
+    name: "Serpens Aleatoria",
+    tag: "seed 61 · pure random",
+    note: "Born from an unconstrained uniform random matrix: a single two-tone leviathan carving through plankton.",
+    matrix: [[-0.774,-0.119,-0.639,-0.699,-0.928,0.880],[-0.401,-0.945,0.420,0.868,-0.664,0.135],[0.475,-0.429,0.705,-0.524,0.653,-0.714],[-0.954,-0.773,0.908,-0.538,0.350,-0.421],[-0.411,-0.841,-0.925,0.866,0.870,0.601],[0.666,0.717,0.473,-0.476,0.272,0.932]]
+  },
+  {
+    name: "Vermis Striata",
+    tag: "seed 122 · banded worms",
+    note: "Sparse strong rules generating segmented striped caterpillars and curved violet comets.",
+    matrix: [[-0.835,0.000,-0.917,-0.658,0.975,0.000],[0.355,-0.619,0.000,0.000,0.000,-0.772],[0.000,0.000,-0.540,0.000,0.703,0.000],[0.987,0.000,0.381,0.777,0.886,0.000],[-0.738,0.000,0.884,-0.682,0.000,0.000],[0.762,0.571,0.000,-0.376,0.000,0.961]]
+  }
+];
+// PRESETS_END
+
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+let W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 2);
+function resize() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = "#06080d";
+  ctx.fillRect(0, 0, W, H);
+}
+window.addEventListener("resize", resize);
+resize();
+
+const K = 6;
+const N = 1400;
+const GRID = 10;
+const R_MAX = 0.10;
+const BETA = 0.30;
+const DT = 0.02;
+
+let friction = 0.84;
+let forceScale = 0.85;
+let trailAlpha = 0.16;
+let paused = false;
+let activePreset = 0;
+
+const px = new Float32Array(N);
+const py = new Float32Array(N);
+const vx = new Float32Array(N);
+const vy = new Float32Array(N);
+const kind = new Uint8Array(N);
+const head = new Int32Array(GRID * GRID);
+const next = new Int32Array(N);
+let matrix = Array.from({ length: K }, () => new Float32Array(K));
+
+function respawn() {
+  for (let i = 0; i < N; i++) {
+    px[i] = Math.random();
+    py[i] = Math.random();
+    vx[i] = 0;
+    vy[i] = 0;
+    kind[i] = i % K;
+  }
+  ctx.fillStyle = "#06080d";
+  ctx.fillRect(0, 0, W, H);
+}
+
+function loadPreset(idx) {
+  if (!PRESETS.length) return;
+  activePreset = idx;
+  const p = PRESETS[idx];
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      matrix[i][j] = p.matrix[i][j];
+    }
+  }
+  document.getElementById("presetNote").textContent = p.note;
+  document.querySelectorAll(".preset-btn").forEach((el, i) => {
+    el.classList.toggle("active", i === idx);
+  });
+  renderMatrixUI();
+  respawn();
+}
+
+function mutateMatrix() {
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      let v = matrix[i][j] + (Math.random() * 2 - 1) * 0.22;
+      matrix[i][j] = Math.max(-1, Math.min(1, v));
+    }
+  }
+  document.getElementById("presetNote").textContent = "Mutated variant - watch how existing structures adapt or dissolve.";
+  renderMatrixUI();
+}
+
+function randomMatrix() {
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      matrix[i][j] = Math.random() < 0.25 ? 0 : (Math.random() * 2 - 1);
+    }
+  }
+  document.querySelectorAll(".preset-btn").forEach(el => el.classList.remove("active"));
+  document.getElementById("presetNote").textContent = "Uncharted random universe.";
+  renderMatrixUI();
+  respawn();
+}
+
+function cellBg(v) {
+  if (v >= 0) {
+    const a = Math.min(1, v);
+    return `rgba(56, 224, 199, ${(0.1 + a * 0.65).toFixed(2)})`;
+  } else {
+    const a = Math.min(1, -v);
+    return `rgba(250, 82, 107, ${(0.1 + a * 0.65).toFixed(2)})`;
+  }
+}
+
+function renderMatrixUI() {
+  const wrap = document.getElementById("matrix");
+  wrap.innerHTML = "";
+  const corner = document.createElement("div");
+  wrap.appendChild(corner);
+  for (let j = 0; j < K; j++) {
+    const d = document.createElement("div");
+    d.className = "dot";
+    d.style.background = COLORS[j];
+    wrap.appendChild(d);
+  }
+  for (let i = 0; i < K; i++) {
+    const d = document.createElement("div");
+    d.className = "dot";
+    d.style.background = COLORS[i];
+    wrap.appendChild(d);
+    for (let j = 0; j < K; j++) {
+      const c = document.createElement("div");
+      c.className = "cell";
+      const v = matrix[i][j];
+      c.style.background = cellBg(v);
+      c.textContent = v.toFixed(1);
+      c.title = `Species ${i+1} -> ${j+1}: ${v.toFixed(2)} (click to change)`;
+      c.addEventListener("click", () => {
+        const steps = [-0.9, -0.45, 0, 0.45, 0.9];
+        let best = 0;
+        for (let s = 0; s < steps.length; s++) {
+          if (Math.abs(steps[s] - matrix[i][j]) < Math.abs(steps[best] - matrix[i][j])) best = s;
+        }
+        matrix[i][j] = steps[(best + 1) % steps.length];
+        renderMatrixUI();
+      });
+      wrap.appendChild(c);
+    }
+  }
+}
+
+function buildPresetsUI() {
+  const wrap = document.getElementById("presets");
+  wrap.innerHTML = "";
+  PRESETS.forEach((p, idx) => {
+    const btn = document.createElement("button");
+    btn.className = "preset-btn";
+    btn.innerHTML = `<span class="preset-name">${p.name}</span><span class="preset-tag">${p.tag}</span>`;
+    btn.addEventListener("click", () => loadPreset(idx));
+    wrap.appendChild(btn);
+  });
+}
+
+// Mouse interaction
+let pointer = { active: false, x: 0, y: 0, repel: false };
+canvas.addEventListener("pointerdown", e => {
+  pointer.active = true;
+  pointer.repel = e.button === 2 || e.shiftKey;
+  pointer.x = e.clientX / W;
+  pointer.y = e.clientY / H;
+});
+window.addEventListener("pointermove", e => {
+  if (!pointer.active) return;
+  pointer.x = e.clientX / W;
+  pointer.y = e.clientY / H;
+  pointer.repel = e.shiftKey || (e.buttons & 2) !== 0;
+});
+window.addEventListener("pointerup", () => { pointer.active = false; });
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+
+function step() {
+  head.fill(-1);
+  for (let i = 0; i < N; i++) {
+    let gx = (px[i] * GRID) | 0;
+    let gy = (py[i] * GRID) | 0;
+    if (gx >= GRID) gx = GRID - 1;
+    if (gy >= GRID) gy = GRID - 1;
+    const c = gy * GRID + gx;
+    next[i] = head[c];
+    head[c] = i;
+  }
+
+  const rMax2 = R_MAX * R_MAX;
+  const invRMax = 1 / R_MAX;
+  const invBeta = 1 / BETA;
+  const invOneMinusBeta = 1 / (1 - BETA);
+  const fdt = forceScale * DT;
+
+  for (let i = 0; i < N; i++) {
+    const xi = px[i], yi = py[i];
+    const rowM = matrix[kind[i]];
+    let gx = (xi * GRID) | 0;
+    let gy = (yi * GRID) | 0;
+    if (gx >= GRID) gx = GRID - 1;
+    if (gy >= GRID) gy = GRID - 1;
+
+    let fx = 0, fy = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      let ny = gy + dy;
+      if (ny < 0) ny += GRID; else if (ny >= GRID) ny -= GRID;
+      const base = ny * GRID;
+      for (let dx = -1; dx <= 1; dx++) {
+        let nx = gx + dx;
+        if (nx < 0) nx += GRID; else if (nx >= GRID) nx -= GRID;
+        let j = head[base + nx];
+        while (j !== -1) {
+          if (j !== i) {
+            let rx = px[j] - xi;
+            let ry = py[j] - yi;
+            if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+            if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+            const d2 = rx * rx + ry * ry;
+            if (d2 > 1e-10 && d2 < rMax2) {
+              const dist = Math.sqrt(d2);
+              const q = dist * invRMax;
+              let f;
+              if (q < BETA) {
+                f = q * invBeta - 1;
+              } else {
+                f = rowM[kind[j]] * (1 - Math.abs(2 * q - 1 - BETA) * invOneMinusBeta);
+              }
+              const invD = f / dist;
+              fx += rx * invD;
+              fy += ry * invD;
+            }
+          }
+          j = next[j];
+        }
+      }
+    }
+
+    if (pointer.active) {
+      let rx = pointer.x - xi;
+      let ry = pointer.y - yi;
+      if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+      if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+      const d2 = rx * rx + ry * ry;
+      if (d2 > 1e-6 && d2 < 0.045) {
+        const dist = Math.sqrt(d2);
+        const s = (pointer.repel ? -14 : 10) * (1 - dist / 0.212);
+        fx += (rx / dist) * s;
+        fy += (ry / dist) * s;
+      }
+    }
+
+    vx[i] = vx[i] * friction + fx * fdt;
+    vy[i] = vy[i] * friction + fy * fdt;
+  }
+
+  for (let i = 0; i < N; i++) {
+    let x = px[i] + vx[i] * DT;
+    let y = py[i] + vy[i] * DT;
+    if (x < 0) x += 1; else if (x >= 1) x -= 1;
+    if (y < 0) y += 1; else if (y >= 1) y -= 1;
+    px[i] = x;
+    py[i] = y;
+  }
+}
+
+function draw() {
+  ctx.fillStyle = `rgba(6, 8, 13, ${trailAlpha})`;
+  ctx.fillRect(0, 0, W, H);
+
+  // Draw by species to minimize fillStyle switches
+  const r = Math.max(1.8, Math.min(W, H) * 0.0028);
+  for (let k = 0; k < K; k++) {
+    ctx.fillStyle = COLORS[k];
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      if (kind[i] !== k) continue;
+      const x = px[i] * W;
+      const y = py[i] * H;
+      ctx.moveTo(x + r, y);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+}
+
+let frames = 0, lastT = performance.now();
+function loop(now) {
+  if (!paused) {
+    step();
+    draw();
+  }
+  frames++;
+  if (now - lastT > 600) {
+    const fps = Math.round(frames * 1000 / (now - lastT));
+    document.getElementById("stats").textContent = `${N} particles · ${fps} fps`;
+    frames = 0;
+    lastT = now;
+  }
+  requestAnimationFrame(loop);
+}
+
+// Controls
+document.getElementById("btnMutate").onclick = mutateMatrix;
+document.getElementById("btnRandom").onclick = randomMatrix;
+document.getElementById("btnReset").onclick = respawn;
+document.getElementById("btnPause").onclick = (e) => {
+  paused = !paused;
+  e.target.textContent = paused ? "Resume" : "Pause";
+};
+document.getElementById("slTrail").oninput = (e) => {
+  trailAlpha = parseFloat(e.target.value);
+  document.getElementById("valTrail").textContent = trailAlpha.toFixed(2);
+};
+document.getElementById("slFric").oninput = (e) => {
+  friction = parseFloat(e.target.value);
+  document.getElementById("valFric").textContent = friction.toFixed(2);
+};
+document.getElementById("slForce").oninput = (e) => {
+  forceScale = parseFloat(e.target.value);
+  document.getElementById("valForce").textContent = forceScale.toFixed(2);
+};
+document.getElementById("closeHud").onclick = () => {
+  document.getElementById("hud").classList.add("collapsed");
+  document.getElementById("openHud").classList.add("visible");
+};
+document.getElementById("openHud").onclick = () => {
+  document.getElementById("hud").classList.remove("collapsed");
+  document.getElementById("openHud").classList.remove("visible");
+};
+
+buildPresetsUI();
+if (PRESETS.length) loadPreset(0); else randomMatrix();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
