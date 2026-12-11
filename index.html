@@ -4,16 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Edge of Chaos</title>
-<meta name="description" content="Autonomous 2D Particle Life terrarium drifting endlessly across evolved universes at the edge of chaos.">
+<meta name="description" content="Autonomous 2D Particle Life terrarium drifting endlessly across evolved chiral, vesicular, and reactive universes at the edge of chaos.">
 <meta property="og:title" content="Edge of Chaos">
-<meta property="og:description" content="An autonomous artificial life terrarium endlessly mutating and drifting through discovered 6x6 physics.">
+<meta property="og:description" content="Twelve self-organizing ecosystems with chiral spin, cyclic reactions, shifting visual biomes, and autonomous homeostasis.">
 <meta property="og:image" content="https://villhard.github.io/edge-of-chaos/atlas.png">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 100%; height: 100%; overflow: hidden;
-    background: #05070c;
-    color: rgba(215, 228, 248, 0.72);
+    background: #02070d;
+    color: rgba(222, 234, 250, 0.75);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
     user-select: none;
     -webkit-font-smoothing: antialiased;
@@ -22,46 +22,63 @@
     display: block; width: 100%; height: 100%;
     cursor: crosshair;
   }
-  .bar {
-    position: fixed; left: 0; right: 0; bottom: 0;
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 16px 20px;
-    pointer-events: none;
-    opacity: 0.36;
-    transition: opacity 0.35s ease;
+  body::after {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 1;
+    background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0, 0, 0, 0.34) 100%);
   }
-  body:hover .bar, .bar:hover { opacity: 0.85; }
+  .bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 18px 24px 20px;
+    pointer-events: none;
+    opacity: 0.32;
+    transition: opacity 0.6s ease;
+  }
+  body:hover:not(.idle) .bar, .bar:hover { opacity: 0.82; }
+  body.idle .bar { opacity: 0; }
+  body.idle canvas { cursor: none; }
   .label {
-    font-size: 11.5px; letter-spacing: 0.05em;
-    color: rgba(190, 208, 235, 0.78);
+    font-size: 10px; font-weight: 500;
+    letter-spacing: 0.2em; text-transform: uppercase;
     font-variant-numeric: tabular-nums;
+    color: rgba(222, 234, 250, 0.78);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 62vw;
   }
   .controls {
-    display: flex; gap: 16px; pointer-events: auto;
+    display: flex; gap: 22px; pointer-events: auto;
   }
   .ctrl {
     background: none; border: none; padding: 2px 0;
-    color: rgba(190, 208, 235, 0.72);
-    font-size: 11.5px; letter-spacing: 0.05em;
+    color: rgba(200, 216, 238, 0.52);
+    font-size: 9.5px; letter-spacing: 0.16em; text-transform: uppercase;
     cursor: pointer;
     transition: color 0.18s ease;
   }
-  .ctrl:hover { color: #ffffff; }
+  .ctrl:hover { color: rgba(255, 255, 255, 0.94); }
+  .ctrl:focus-visible { outline: 1px solid rgba(255, 255, 255, 0.4); outline-offset: 3px; }
+  .progress {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 1px; z-index: 2;
+    background: rgba(210, 226, 248, 0.24);
+    transform: scaleX(0); transform-origin: 0 50%;
+    pointer-events: none;
+  }
   .toast {
-    position: fixed; bottom: 48px; left: 50%;
+    position: fixed; bottom: 54px; left: 50%; z-index: 2;
     transform: translate(-50%, 6px);
-    padding: 5px 12px; border-radius: 999px;
-    background: rgba(10, 15, 26, 0.82);
-    border: 1px solid rgba(56, 224, 199, 0.35);
-    color: #e6f3ff; font-size: 11.5px; letter-spacing: 0.03em;
+    padding: 6px 14px; border-radius: 3px;
+    background: rgba(4, 8, 14, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: rgba(235, 244, 255, 0.92);
+    font-size: 9.5px; letter-spacing: 0.16em; text-transform: uppercase;
     opacity: 0; pointer-events: none;
-    transition: opacity 0.2s ease, transform 0.2s ease;
+    transition: opacity 0.22s ease, transform 0.22s ease;
   }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
 </style>
 </head>
 <body>
 <canvas id="canvas"></canvas>
+<div class="progress" id="progress"></div>
 <div class="toast" id="toast"></div>
 <div class="bar">
   <div class="label" id="status">Edge of Chaos</div>
@@ -74,13 +91,19 @@
 </div>
 
 <script>
-const COLORS = [
-  "#fa526b", // coral crimson
-  "#38e0c7", // electric cyan
-  "#fac73d", // amber gold
-  "#9470fa", // ultraviolet
-  "#5cf075", // biolum green
-  "#f58fe0", // orchid pink
+const PALETTES = [
+  { name: "Abyssal",    bg: "#02070d", trail: 0.11, glow: 0.16,
+    colors: ["#46f2d4", "#2a7fff", "#8a5cff", "#b9ff5e", "#ff6fb5", "#d7f7ff"] },
+  { name: "Dark-field", bg: "#030304", trail: 0.09, glow: 0.14,
+    colors: ["#ff3ea5", "#00e5ff", "#ffe74a", "#7dff6b", "#ff8a3d", "#e9e6ff"] },
+  { name: "Thermal",    bg: "#0a0503", trail: 0.16, glow: 0.10,
+    colors: ["#ff4d1f", "#ffb03a", "#ffe98a", "#ff2f6d", "#4fd6b8", "#f2e3d5"] },
+  { name: "Ink & Gold", bg: "#070605", trail: 0.14, glow: 0.08,
+    colors: ["#f0c869", "#c8a24a", "#ece4d0", "#c23b22", "#5d7f72", "#8fa3b8"] },
+  { name: "Herbarium",  bg: "#060a07", trail: 0.13, glow: 0.10,
+    colors: ["#9bd47a", "#e8c468", "#d96c4f", "#7cbfae", "#c9a0dc", "#efe9d2"] },
+  { name: "Aurora",     bg: "#030812", trail: 0.10, glow: 0.16,
+    colors: ["#8ffff0", "#5ec8ff", "#a78bfa", "#86ffb0", "#ffe9a8", "#eaf6ff"] },
 ];
 
 // PRESETS_START
@@ -120,9 +143,79 @@ const WORLDS = [
   {
     name: "Mandibula Apex",
     matrix: [[-0.021,-0.573,0.880,-0.849,0.000,-0.115],[0.601,0.457,-0.429,0.000,-0.793,-0.957],[0.000,-0.788,0.000,0.776,-0.118,-1.000],[0.000,-0.842,0.610,-0.919,0.501,0.110],[-0.119,0.104,0.349,-0.682,0.055,-0.600],[0.524,0.420,-0.517,-0.515,0.527,0.000]]
+  },
+  {
+    name: "Turbina Spiralis",
+    chi: [0.155,0.142,0.193,0.163,0.178,0.158],
+    matrix: [[0.430,0.685,0.000,0.000,0.000,-0.615],[-0.570,0.564,0.769,0.000,0.000,0.000],[0.000,-0.684,0.550,0.548,0.000,0.000],[0.000,0.000,-0.432,0.415,0.629,0.000],[0.000,0.000,0.000,-0.474,0.695,0.602],[0.796,0.000,0.000,0.000,-0.541,0.373]]
+  },
+  {
+    name: "Chroma Unda",
+    lambda: 0.0298,
+    chi: [0.048,0.009,0.078,-0.099,0.134,0.086],
+    matrix: [[0.455,0.553,-0.308,0.055,0.036,-0.544],[-0.630,0.813,0.364,-0.114,-0.278,0.239],[0.145,-0.373,0.449,0.756,0.332,-0.052],[-0.164,0.258,-0.529,0.330,0.680,-0.221],[-0.348,-0.188,0.088,-0.206,0.816,0.452],[0.399,0.088,-0.012,0.190,-0.374,0.715]]
+  },
+  {
+    name: "Vesicula Duplex",
+    chi: [0.000,0.237,0.000,-0.166,0.000,0.000],
+    matrix: [[0.865,-0.123,0.000,0.000,0.000,0.000],[0.809,-0.349,0.000,0.000,0.000,0.000],[0.000,0.000,0.885,0.000,0.000,0.000],[0.000,0.000,0.519,-0.540,0.000,0.000],[0.471,0.000,0.417,0.000,0.342,0.000],[-0.029,0.000,0.085,0.000,0.000,0.099]]
   }
 ];
 // PRESETS_END
+
+const K = 6;
+const N = 1500;
+const GRID = 10;
+const DT = 0.02;
+let R_MAX = 0.10;
+let BETA = 0.30;
+let FRICTION = 0.84;
+let FORCE_SCALE = 0.85;
+
+// Precompute world asymmetry & cohesion for contrast-seeking transitions
+const WORLD_META = WORLDS.map((w) => {
+  let num = 0, den = 0, diag = 0;
+  for (let i = 0; i < K; i++) {
+    diag += w.matrix[i][i];
+    for (let j = 0; j < K; j++) {
+      const d = w.matrix[i][j] - w.matrix[j][i];
+      num += d * d;
+      den += w.matrix[i][j] * w.matrix[i][j];
+    }
+  }
+  return { asym: Math.sqrt(num / (4 * den + 1e-6)), coh: diag / K };
+});
+
+// Biome palette interpolation (gamma-space)
+const hexRGB = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const PAL_RGB = PALETTES.map((p) => ({
+  bg: hexRGB(p.bg), colors: p.colors.map(hexRGB), trail: p.trail, glow: p.glow,
+}));
+let srcPal = 0, dstPal = 0;
+const bgRGB = [2, 7, 13];
+const colRGB = Array.from({ length: K }, () => [255, 255, 255]);
+let trailAlpha = PALETTES[0].trail;
+let glowAlpha = PALETTES[0].glow;
+
+const rgba = (c, a = 1) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
+const gmix = (a, b, t) => Math.round(Math.sqrt(a * a * (1 - t) + b * b * t));
+
+function paletteFor(world) {
+  let h = 0;
+  const name = world ? world.name : "";
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
+  return Math.abs(h) % PALETTES.length;
+}
+
+function mixPalette(t) {
+  const a = PAL_RGB[srcPal], b = PAL_RGB[dstPal];
+  for (let c = 0; c < 3; c++) {
+    bgRGB[c] = gmix(a.bg[c], b.bg[c], t);
+    for (let k = 0; k < K; k++) colRGB[k][c] = gmix(a.colors[k][c], b.colors[k][c], t);
+  }
+  trailAlpha = a.trail + (b.trail - a.trail) * t;
+  glowAlpha = a.glow + (b.glow - a.glow) * t;
+}
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -134,38 +227,169 @@ function resize() {
   canvas.width = Math.floor(W * DPR);
   canvas.height = Math.floor(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = "#05070c";
+  ctx.fillStyle = rgba(bgRGB);
   ctx.fillRect(0, 0, W, H);
 }
 window.addEventListener("resize", resize);
 resize();
 
-const K = 6;
-const N = 1500;
-const GRID = 10;
-const R_MAX = 0.10;
-const BETA = 0.30;
-const DT = 0.02;
-const FRICTION = 0.84;
-const FORCE_SCALE = 0.85;
-const TRAIL_ALPHA = 0.14;
-
 const px = new Float32Array(N);
 const py = new Float32Array(N);
 const vx = new Float32Array(N);
 const vy = new Float32Array(N);
+const spd = new Float32Array(N);
 const kind = new Uint8Array(N);
+const nextKind = new Uint8Array(N);
 const head = new Int32Array(GRID * GRID);
 const next = new Int32Array(N);
 
+const KIND_R = [1.0, 0.86, 1.14, 0.90, 1.06, 0.82];
+const MAX_BONDS = 400;
+const bondPts = new Float32Array(MAX_BONDS * 4);
+let bondCount = 0;
+let speedRef = 0.004;
+
 const cloneMatrix = (m) => m.map((row) => Float32Array.from(row));
+const zeroM = () => Array.from({ length: K }, () => new Float32Array(K));
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-function mutateCopy(base, strength) {
-  const out = cloneMatrix(base);
+let base = zeroM();
+let matrix = zeroM();
+const chiVec = new Float32Array(K);
+let convLambda = 0;
+
+// Autonomous choreographer state (telemetry, homeostasis, climate, succession)
+const VREF = 0.85 * DT / (1 - 0.84);
+const OG = 24, KG = 12;
+const occ = new Float32Array(OG * OG);
+const occOld = new Float32Array(OG * OG);
+const occK = new Float32Array(K * KG * KG);
+const T = { v: 0.3, D: 2, nov: 0.3, Dk: new Float32Array(K), regime: "alive", stuck: 0, bored: 0, Dref: 2 };
+const C = {
+  heat: 0, glue: 0, chi: 1, sig: 1, storm: 0, amp: 0.5, quench: false, lock: 0,
+  diag: new Float32Array(K), tw: zeroM(), order: [0, 1, 2, 3, 4, 5], bias: null
+};
+const pulse = { x: 0, y: 0, a: 0, r: 0.16 };
+let frame = 0, simT = 0;
+const recentWorlds = [];
+
+function dispersion(a, o, n) {
+  let s = 0, s2 = 0;
+  for (let c = o; c < o + n; c++) { s += a[c]; s2 += a[c] * a[c]; }
+  const m = s / n;
+  return (s2 / n - m * m) / (m + 1e-9);
+}
+const cellIdx = (x, y, g) => Math.min(g - 1, (y * g) | 0) * g + Math.min(g - 1, (x * g) | 0);
+
+function sense() {
+  let v2 = 0;
+  occ.fill(0);
+  for (let i = 0; i < N; i++) {
+    v2 += vx[i] * vx[i] + vy[i] * vy[i];
+    occ[cellIdx(px[i], py[i], OG)]++;
+  }
+  T.v += (Math.sqrt(v2 / N) / VREF - T.v) * 0.05;
+  T.D += (dispersion(occ, 0, OG * OG) - T.D) * 0.05;
+  if (++frame % 60 === 0) {
+    let ab = 0, aa = 0, bb = 0;
+    for (let c = 0; c < occ.length; c++) {
+      ab += occ[c] * occOld[c];
+      aa += occ[c] * occ[c];
+      bb += occOld[c] * occOld[c];
+    }
+    T.nov += (1 - ab / Math.sqrt(aa * bb + 1e-9) - T.nov) * 0.3;
+    occOld.set(occ);
+    occK.fill(0);
+    for (let i = 0; i < N; i++) occK[kind[i] * KG * KG + cellIdx(px[i], py[i], KG)]++;
+    for (let k = 0; k < K; k++) T.Dk[k] = dispersion(occK, k * KG * KG, KG * KG);
+  }
+  T.regime = T.nov < 0.05 && T.v < 0.15 ? "crystal" : T.v > 1.25 ? "boil" : T.D < 1.55 ? "gas" : "alive";
+  pulse.a *= 0.95;
+}
+
+function shock() {
+  let c = 0;
+  for (let i = 1; i < occ.length; i++) if (occ[i] > occ[c]) c = i;
+  const melt = T.regime === "crystal";
+  pulse.x = melt ? (c % OG + 0.5) / OG : Math.random();
+  pulse.y = melt ? (((c / OG) | 0) + 0.5) / OG : Math.random();
+  pulse.a = melt ? -12 : 6;
+}
+
+function choreograph() {
+  const dt = 1 / 60;
+  simT += dt;
+  const want = T.regime === "crystal" ? 1 : T.regime === "boil" ? -1 : T.regime === "gas" ? -0.5 : 0;
+  C.heat = clamp(C.heat + (want ? want * 0.06 : -C.heat * 0.04) * dt, -1, 1);
+  C.glue = T.regime === "gas" ? Math.min(0.28, C.glue + 0.01 * dt) : C.glue * 0.998;
+  T.stuck = want ? T.stuck + dt : Math.max(0, T.stuck - 2 * dt);
+
+  const L = (p, ph) => Math.sin(6.2831853 * simT / p + ph);
+  const s = C.storm;
+  C.chi = clamp(1 + 0.28 * L(97, 0) + 0.45 * C.heat + 0.65 * s, 0.45, 1.9);
+  C.sig = 1 + 0.14 * L(157, 1.3) - 0.45 * s;
+  FRICTION = clamp(0.84 + 0.024 * L(254, 4.1) + 0.038 * C.heat + 0.045 * s, 0.76, 0.905);
+  FORCE_SCALE = 0.85 * (1 + 0.17 * L(61, 2.2) * L(254, 0.5));
+  R_MAX = 0.086 + 0.007 * (1 + L(199, 3.3));
+  BETA = 0.30 + 0.045 * L(131, 5.0) - 0.075 * s;
+
+  if (frame % 30 === 0) {
+    let hi = 0, lo = 0;
+    for (let k = 1; k < K; k++) {
+      if (T.Dk[k] > T.Dk[hi]) hi = k;
+      if (T.Dk[k] < T.Dk[lo]) lo = k;
+    }
+    if (T.stuck > 8 && T.regime === "crystal") {
+      const p = ((hi + 1 + Math.random() * (K - 1)) % K) | 0;
+      C.diag[hi] = Math.max(-0.45, C.diag[hi] - 0.04);
+      C.tw[hi][p] += 0.05;
+      C.tw[p][hi] -= 0.05;
+    } else if (T.stuck > 8 && T.regime === "gas") {
+      C.diag[lo] = Math.min(0.45, C.diag[lo] + 0.04);
+    } else {
+      for (let i = 0; i < K; i++) {
+        C.diag[i] *= 0.98;
+        for (let j = 0; j < K; j++) C.tw[i][j] *= 0.98;
+      }
+    }
+  }
+  if (frame % 600 === 0) {
+    const dD = Math.abs(T.D - T.Dref) / (T.Dref + 1e-6);
+    T.bored = dD < 0.15 ? T.bored + 10 : 0;
+    if (dD > 0.5 && holdRemaining > 0) holdRemaining = Math.min(holdRemaining + 8000, 30000);
+    T.Dref = T.D;
+  }
+  if (T.stuck > 25 || (T.bored >= 60 && holdRemaining > 0)) {
+    if (T.stuck > 25) shock();
+    C.bias = T.regime;
+    T.stuck = 0;
+    T.bored = 0;
+    holdRemaining = 0;
+  }
+}
+
+function beginSuccession() {
+  C.order = [0, 1, 2, 3, 4, 5].sort((a, b) => T.Dk[a] - T.Dk[b]);
+  C.amp = [0.15, 0.5, 0.95][(Math.random() * 3) | 0];
+  C.quench = Math.random() < 0.35;
+  C.lock = 20000;
+}
+
+function compose() {
   for (let i = 0; i < K; i++) {
     for (let j = 0; j < K; j++) {
-      if (Math.random() < 0.45) {
+      const S = 0.5 * (base[i][j] + base[j][i]);
+      const A = 0.5 * (base[i][j] - base[j][i]) + C.tw[i][j];
+      matrix[i][j] = clamp(C.sig * S + C.glue + C.chi * A + (i === j ? C.diag[i] : 0), -1.2, 1.2);
+    }
+  }
+}
+
+function mutateCopy(m, strength) {
+  const out = cloneMatrix(m);
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      if (Math.random() < 0.42) {
         out[i][j] = clamp(out[i][j] + (Math.random() * 2 - 1) * strength, -1, 1);
       }
     }
@@ -174,24 +398,59 @@ function mutateCopy(base, strength) {
 }
 
 function pickNextTarget(avoidIdx) {
-  let idx = Math.floor(Math.random() * WORLDS.length);
-  if (idx === avoidIdx) idx = (idx + 1 + Math.floor(Math.random() * (WORLDS.length - 1))) % WORLDS.length;
+  const avoidPal = avoidIdx >= 0 ? paletteFor(WORLDS[avoidIdx]) : -1;
+  let idx = -1;
+  if (C.bias) {
+    let bestScore = -1e9;
+    for (let i = 0; i < WORLDS.length; i++) {
+      if (i === avoidIdx || recentWorlds.includes(i)) continue;
+      const meta = WORLD_META[i];
+      const sc = C.bias === "crystal" ? meta.asym : C.bias === "gas" ? meta.coh : -meta.asym;
+      if (sc > bestScore) { bestScore = sc; idx = i; }
+    }
+    C.bias = null;
+  }
+  if (idx < 0) {
+    idx = Math.floor(Math.random() * WORLDS.length);
+    if (idx === avoidIdx) idx = (idx + 1 + Math.floor(Math.random() * (WORLDS.length - 1))) % WORLDS.length;
+    if (avoidPal >= 0 && paletteFor(WORLDS[idx]) === avoidPal) idx = (idx + 1) % WORLDS.length;
+  }
+  recentWorlds.push(idx);
+  if (recentWorlds.length > 3) recentWorlds.shift();
+
   const w = WORLDS[idx];
-  // Blend slight random mutation into every destination so the terrarium never repeats identically
-  return { idx, name: w.name, matrix: mutateCopy(w.matrix, 0.14) };
+  const chi = w.chi ? Float32Array.from(w.chi) : new Float32Array(K);
+  if (!w.chi && Math.random() < 0.25) {
+    for (let k = 0; k < K; k++) chi[k] = (Math.random() * 2 - 1) * 0.12;
+  }
+  return {
+    idx,
+    name: w.name,
+    matrix: mutateCopy(w.matrix, 0.13),
+    chi,
+    lambda: w.lambda || 0,
+  };
 }
 
-let matrix = Array.from({ length: K }, () => new Float32Array(K));
 let srcWorld = null;
 let dstWorld = null;
 let driftT = 0;
 let driftDuration = 22000;
-let holdRemaining = 5000;
+let holdRemaining = 5500;
 let paused = false;
 let lastFrameT = performance.now();
+let lastProgress = -1;
 
 function setStatus(text) {
-  document.getElementById("status").textContent = text;
+  const el = document.getElementById("status");
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function setProgress(t) {
+  const p = Math.round(clamp(t, 0, 1) * 500) / 500;
+  if (p === lastProgress) return;
+  lastProgress = p;
+  document.getElementById("progress").style.transform = `scaleX(${p})`;
 }
 
 function respawn() {
@@ -201,27 +460,48 @@ function respawn() {
     vx[i] = 0;
     vy[i] = 0;
     kind[i] = i % K;
+    nextKind[i] = kind[i];
   }
-  ctx.fillStyle = "#05070c";
+  ctx.fillStyle = rgba(bgRGB);
   ctx.fillRect(0, 0, W, H);
 }
 
-function startFrom(name, m, idx, holdMs) {
-  srcWorld = { idx, name, matrix: cloneMatrix(m) };
-  for (let i = 0; i < K; i++) matrix[i].set(srcWorld.matrix[i]);
+function startFrom(name, m, chi, lam, idx, holdMs) {
+  srcWorld = {
+    idx, name,
+    matrix: cloneMatrix(m),
+    chi: chi ? Float32Array.from(chi) : new Float32Array(K),
+    lambda: lam || 0,
+  };
+  for (let i = 0; i < K; i++) base[i].set(srcWorld.matrix[i]);
+  chiVec.set(srcWorld.chi);
+  convLambda = srcWorld.lambda;
   dstWorld = pickNextTarget(idx);
+  srcPal = paletteFor(srcWorld);
+  dstPal = paletteFor(dstWorld);
+  mixPalette(0);
   driftT = 0;
   holdRemaining = holdMs;
+  beginSuccession();
+  setProgress(0);
   setStatus(name);
 }
 
 function nudgeMutation() {
-  const m = mutateCopy(matrix, 0.24);
-  srcWorld = { idx: -1, name: "Mutant", matrix: m };
-  for (let i = 0; i < K; i++) matrix[i].set(m[i]);
+  const m = mutateCopy(base, 0.24);
+  const chi = new Float32Array(K);
+  for (let k = 0; k < K; k++) chi[k] = clamp(chiVec[k] + (Math.random() * 2 - 1) * 0.12, -0.25, 0.25);
+  srcWorld = { idx: -1, name: "Mutant", matrix: m, chi, lambda: convLambda };
+  for (let i = 0; i < K; i++) base[i].set(m[i]);
+  chiVec.set(chi);
   dstWorld = pickNextTarget(dstWorld ? dstWorld.idx : -1);
+  srcPal = dstPal;
+  dstPal = paletteFor(dstWorld);
+  mixPalette(0);
   driftT = 0;
   holdRemaining = 2500;
+  beginSuccession();
+  setProgress(0);
   setStatus(`Mutant → ${dstWorld.name}`);
   toast("Mutated");
 }
@@ -231,57 +511,89 @@ function stepDrift(now) {
   lastFrameT = now;
   if (holdRemaining > 0) {
     holdRemaining -= dtMs;
+    C.storm *= 0.98;
+    setProgress(0);
     return;
   }
-  driftT += dtMs / driftDuration;
+  const live = T.regime === "alive" && T.nov > 0.48 && C.lock > 0;
+  if (live) C.lock -= dtMs;
+  driftT += (live ? 0.18 : 1) * dtMs / driftDuration;
+
   if (driftT >= 1) {
     srcWorld = dstWorld;
+    for (let i = 0; i < K; i++) base[i].set(srcWorld.matrix[i]);
+    chiVec.set(srcWorld.chi);
+    convLambda = srcWorld.lambda;
+    srcPal = dstPal;
     dstWorld = pickNextTarget(srcWorld.idx);
+    dstPal = paletteFor(dstWorld);
+    mixPalette(0);
     driftT = 0;
-    holdRemaining = 6000;
-    driftDuration = 18000 + Math.random() * 10000;
+    holdRemaining = 6500;
+    driftDuration = 19000 + Math.random() * 10000;
+    beginSuccession();
+    setProgress(0);
     setStatus(srcWorld.name);
     return;
   }
-  const s = 0.5 - 0.5 * Math.cos(Math.PI * driftT);
+
+  // Species-by-species ecological succession
   const a = srcWorld.matrix;
   const b = dstWorld.matrix;
-  for (let i = 0; i < K; i++) {
-    for (let j = 0; j < K; j++) {
-      matrix[i][j] = a[i][j] * (1 - s) + b[i][j] * s;
-    }
+  for (let r = 0; r < K; r++) {
+    const i = C.order[r];
+    const u = clamp((driftT - r * 0.09) / 0.55, 0, 1);
+    const e = u * u * (3 - 2 * u);
+    for (let j = 0; j < K; j++) base[i][j] = a[i][j] + (b[i][j] - a[i][j]) * e;
   }
+  const s = 0.5 - 0.5 * Math.cos(Math.PI * driftT);
+  for (let k = 0; k < K; k++) chiVec[k] = srcWorld.chi[k] * (1 - s) + dstWorld.chi[k] * s;
+  convLambda = srcWorld.lambda * (1 - s) + dstWorld.lambda * s;
+  C.storm = C.amp * (C.quench ? 2.2 * Math.min(1, 6 * driftT) * Math.exp(-5 * driftT) : Math.sin(Math.PI * driftT) ** 2);
+
+  mixPalette(s);
+  setProgress(driftT);
   if (driftT > 0.04 && driftT < 0.96) {
     setStatus(`${srcWorld.name} → ${dstWorld.name}`);
   }
 }
 
-// Compact URL hash encoding for sharing a captured moment
-function encodeMatrix(m) {
-  const bytes = new Uint8Array(K * K);
+// Compact URL hash encoding: 36 bytes base + 6 bytes chi + 1 byte lambda (backward compatible with 36-byte links)
+function encodeState() {
+  const bytes = new Uint8Array(K * K + K + 1);
+  let idx = 0;
   for (let i = 0; i < K; i++) {
     for (let j = 0; j < K; j++) {
-      bytes[i * K + j] = Math.round((clamp(m[i][j], -1, 1) + 1) * 127.5);
+      bytes[idx++] = Math.round((clamp(base[i][j], -1, 1) + 1) * 127.5);
     }
   }
+  for (let k = 0; k < K; k++) {
+    bytes[idx++] = Math.round((clamp(chiVec[k] / 0.3, -1, 1) + 1) * 127.5);
+  }
+  bytes[idx++] = Math.round(clamp(convLambda / 0.1, 0, 1) * 255);
   let bin = "";
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function decodeMatrix(code) {
+function decodeState(code) {
   try {
     let b64 = code.replace(/-/g, "+").replace(/_/g, "/");
     while (b64.length % 4) b64 += "=";
     const bin = atob(b64);
-    if (bin.length !== K * K) return null;
-    const m = Array.from({ length: K }, () => new Float32Array(K));
+    if (bin.length !== K * K && bin.length !== K * K + K + 1) return null;
+    const m = zeroM();
+    let idx = 0;
     for (let i = 0; i < K; i++) {
-      for (let j = 0; j < K; j++) {
-        m[i][j] = (bin.charCodeAt(i * K + j) / 127.5) - 1;
-      }
+      for (let j = 0; j < K; j++) m[i][j] = (bin.charCodeAt(idx++) / 127.5) - 1;
     }
-    return m;
+    const chi = new Float32Array(K);
+    let lam = 0;
+    if (bin.length === K * K + K + 1) {
+      for (let k = 0; k < K; k++) chi[k] = ((bin.charCodeAt(idx++) / 127.5) - 1) * 0.3;
+      lam = (bin.charCodeAt(idx++) / 255) * 0.1;
+    }
+    return { matrix: m, chi, lambda: lam };
   } catch (_) {
     return null;
   }
@@ -297,11 +609,10 @@ function toast(msg) {
 }
 
 async function shareMoment() {
-  const hash = "#m=" + encodeMatrix(matrix);
+  const hash = "#m=" + encodeState();
   try { history.replaceState(null, "", hash); } catch (_) { location.hash = hash; }
-  const url = location.href;
   try {
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText(location.href);
     toast("Moment link copied");
   } catch (_) {
     toast("Link updated in URL");
@@ -318,9 +629,21 @@ function snapshot() {
   toast("Saved PNG");
 }
 
+// Idle museum fade
+let idleTimer = 0;
+function wake() {
+  document.body.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => document.body.classList.add("idle"), 3200);
+}
+window.addEventListener("pointermove", wake, { passive: true });
+window.addEventListener("keydown", wake);
+wake();
+
 // Mouse gravity brush
 const pointer = { active: false, x: 0, y: 0, repel: false };
 canvas.addEventListener("pointerdown", (e) => {
+  wake();
   pointer.active = true;
   pointer.repel = e.button === 2 || e.shiftKey;
   pointer.x = e.clientX / W;
@@ -337,6 +660,7 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
 function step() {
   head.fill(-1);
+  bondCount = 0;
   for (let i = 0; i < N; i++) {
     let gx = (px[i] * GRID) | 0;
     let gy = (py[i] * GRID) | 0;
@@ -348,28 +672,37 @@ function step() {
   }
 
   const rMax2 = R_MAX * R_MAX;
+  const convR2 = 0.25 * rMax2;
   const invRMax = 1 / R_MAX;
   const invBeta = 1 / BETA;
   const invOneMinusBeta = 1 / (1 - BETA);
   const fdt = FORCE_SCALE * DT;
+  const doConv = convLambda > 1e-4;
+  const hasPulse = Math.abs(pulse.a) > 0.05;
+  const pulseR2 = pulse.r * pulse.r;
 
   for (let i = 0; i < N; i++) {
     const xi = px[i], yi = py[i];
-    const rowM = matrix[kind[i]];
+    const ki = kind[i];
+    const targetK = (ki + 1) % K;
+    const rowM = matrix[ki];
+    const chiI = chiVec[ki];
     let gx = (xi * GRID) | 0;
     let gy = (yi * GRID) | 0;
     if (gx >= GRID) gx = GRID - 1;
     if (gy >= GRID) gy = GRID - 1;
 
     let fx = 0, fy = 0;
+    let closeN = 0, closeC = 0;
+
     for (let dy = -1; dy <= 1; dy++) {
       let ny = gy + dy;
       if (ny < 0) ny += GRID; else if (ny >= GRID) ny -= GRID;
-      const base = ny * GRID;
+      const row = ny * GRID;
       for (let dx = -1; dx <= 1; dx++) {
         let nx = gx + dx;
         if (nx < 0) nx += GRID; else if (nx >= GRID) nx -= GRID;
-        let j = head[base + nx];
+        let j = head[row + nx];
         while (j !== -1) {
           if (j !== i) {
             let rx = px[j] - xi;
@@ -378,17 +711,38 @@ function step() {
             if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
             const d2 = rx * rx + ry * ry;
             if (d2 > 1e-10 && d2 < rMax2) {
-              const dist = Math.sqrt(d2);
-              const q = dist * invRMax;
-              let f;
-              if (q < BETA) {
-                f = q * invBeta - 1;
-              } else {
-                f = rowM[kind[j]] * (1 - Math.abs(2 * q - 1 - BETA) * invOneMinusBeta);
+              const kj = kind[j];
+              if (doConv && d2 < convR2) {
+                closeN++;
+                if (kj === targetK) closeC++;
               }
-              const invD = f / dist;
-              fx += rx * invD;
-              fy += ry * invD;
+              const dist = Math.sqrt(d2);
+              const invDist = 1 / dist;
+              const q = dist * invRMax;
+              if (q < BETA) {
+                const f = (q * invBeta - 1) * invDist;
+                fx += rx * f;
+                fy += ry * f;
+              } else {
+                const h = 1 - Math.abs(2 * q - 1 - BETA) * invOneMinusBeta;
+                const aij = rowM[kj];
+                const fr = aij * h * invDist;
+                fx += rx * fr;
+                fy += ry * fr;
+                if (chiI !== 0) {
+                  const ft = chiI * h * invDist;
+                  fx -= ry * ft;
+                  fy += rx * ft;
+                }
+                if (i < j && bondCount < MAX_BONDS && aij * h > 0.32 && q > 0.38 && q < 0.88 && ((i + j) & 3) === 0) {
+                  const o = bondCount * 4;
+                  bondPts[o]     = xi * W;
+                  bondPts[o + 1] = yi * H;
+                  bondPts[o + 2] = (xi + rx) * W;
+                  bondPts[o + 3] = (yi + ry) * H;
+                  bondCount++;
+                }
+              }
             }
           }
           j = next[j];
@@ -410,8 +764,26 @@ function step() {
       }
     }
 
+    if (hasPulse) {
+      let rx = pulse.x - xi;
+      let ry = pulse.y - yi;
+      if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+      if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+      const d2 = rx * rx + ry * ry;
+      if (d2 > 1e-6 && d2 < pulseR2) {
+        const dist = Math.sqrt(d2);
+        const s = pulse.a * (1 - dist / pulse.r);
+        fx += (rx / dist) * s;
+        fy += (ry / dist) * s;
+      }
+    }
+
     vx[i] = vx[i] * FRICTION + fx * fdt;
     vy[i] = vy[i] * FRICTION + fy * fdt;
+
+    if (doConv) {
+      nextKind[i] = (closeC > 0 && Math.random() < convLambda * closeC / (closeN + 4)) ? targetK : ki;
+    }
   }
 
   for (let i = 0; i < N; i++) {
@@ -421,23 +793,72 @@ function step() {
     if (y < 0) y += 1; else if (y >= 1) y -= 1;
     px[i] = x;
     py[i] = y;
+    if (doConv) kind[i] = nextKind[i];
   }
+  sense();
+}
+
+function drawBonds() {
+  if (!bondCount) return;
+  ctx.strokeStyle = rgba(colRGB[0], 0.065);
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  for (let b = 0, o = 0; b < bondCount; b++, o += 4) {
+    ctx.moveTo(bondPts[o], bondPts[o + 1]);
+    ctx.lineTo(bondPts[o + 2], bondPts[o + 3]);
+  }
+  ctx.stroke();
 }
 
 function draw() {
-  ctx.fillStyle = `rgba(5, 7, 12, ${TRAIL_ALPHA})`;
+  const effectiveTrail = clamp(trailAlpha + 0.06 * C.storm, 0.06, 0.24);
+  ctx.fillStyle = rgba(bgRGB, effectiveTrail);
   ctx.fillRect(0, 0, W, H);
 
-  const r = Math.max(1.8, Math.min(W, H) * 0.0028);
+  drawBonds();
+
+  let maxS = 0;
+  for (let i = 0; i < N; i++) {
+    const s = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
+    spd[i] = s;
+    if (s > maxS) maxS = s;
+  }
+  speedRef += (Math.max(maxS, 1e-4) - speedRef) * 0.025;
+
+  const baseR = Math.max(1.8, Math.min(W, H) * 0.0028);
+  const TAU = Math.PI * 2;
+
+  // Additive bioluminescent halo for energized particles
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = glowAlpha;
   for (let k = 0; k < K; k++) {
-    ctx.fillStyle = COLORS[k];
+    ctx.fillStyle = rgba(colRGB[k]);
     ctx.beginPath();
     for (let i = 0; i < N; i++) {
       if (kind[i] !== k) continue;
-      const x = px[i] * W;
-      const y = py[i] * H;
-      ctx.moveTo(x + r, y);
-      ctx.arc(x, y, r, 0, Math.PI * 2);
+      const e = Math.min(1, spd[i] / speedRef);
+      if (e < 0.45) continue;
+      const rr = baseR * (1.75 + 1.75 * e);
+      const x = px[i] * W, y = py[i] * H;
+      ctx.moveTo(x + rr, y);
+      ctx.arc(x, y, rr, 0, TAU);
+    }
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = 1;
+
+  // Organism cores with species weight and velocity modulation
+  for (let k = 0; k < K; k++) {
+    ctx.fillStyle = rgba(colRGB[k]);
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      if (kind[i] !== k) continue;
+      const e = Math.min(1, spd[i] / speedRef);
+      const rr = baseR * KIND_R[k] * (0.8 + 0.65 * e);
+      const x = px[i] * W, y = py[i] * H;
+      ctx.moveTo(x + rr, y);
+      ctx.arc(x, y, rr, 0, TAU);
     }
     ctx.fill();
   }
@@ -445,7 +866,9 @@ function draw() {
 
 function loop(now) {
   if (!paused) {
+    choreograph();
     stepDrift(now);
+    compose();
     step();
     draw();
   } else {
@@ -471,15 +894,17 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "r" || e.key === "R") respawn();
 });
 
-// Boot: honor shared #m= moment if present, otherwise start in a random discovered world
+// Boot
 respawn();
-const shared = location.hash.startsWith("#m=") ? decodeMatrix(location.hash.slice(3)) : null;
+const shared = location.hash.startsWith("#m=") ? decodeState(location.hash.slice(3)) : null;
 if (shared) {
-  startFrom("Shared Moment", shared, -1, 10000);
+  startFrom("Shared Moment", shared.matrix, shared.chi, shared.lambda, -1, 10000);
 } else {
   const firstIdx = Math.floor(Math.random() * WORLDS.length);
-  startFrom(WORLDS[firstIdx].name, WORLDS[firstIdx].matrix, firstIdx, 6000);
+  const w = WORLDS[firstIdx];
+  startFrom(w.name, w.matrix, w.chi, w.lambda, firstIdx, 6000);
 }
+compose();
 requestAnimationFrame(loop);
 </script>
 </body>

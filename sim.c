@@ -60,43 +60,104 @@ typedef struct {
     float dt;
     float force_scale;
     float matrix[MAX_K][MAX_K];
+    float chi[MAX_K];      // transverse chiral force per species (-0.25..0.25)
+    float lambda;          // cyclic contact species conversion rate (0..0.08)
+    Rng step_rng;
     Particle p[MAX_N];
+    int next_kind[MAX_N];
     int head[GRID_CELLS];
     int next[MAX_N];
 } World;
 
 static void world_init_particles(World *w, uint64_t seed) {
     Rng rng = {seed ? seed : 1};
+    w->step_rng.s = (seed ? seed : 1) ^ 0x9e3779b97f4a7c15ULL;
     for (int i = 0; i < w->n; i++) {
         w->p[i].x = rng_f(&rng);
         w->p[i].y = rng_f(&rng);
         w->p[i].vx = 0.0f;
         w->p[i].vy = 0.0f;
         w->p[i].kind = i % w->k;
+        w->next_kind[i] = w->p[i].kind;
     }
 }
 
+#define FAMILY_COUNT 8
+
 static void generate_matrix(World *w, uint64_t seed, int family) {
     Rng rng = {seed * 2685821657736338717ULL + 1234567ULL};
-    for (int i = 0; i < w->k; i++) {
-        for (int j = 0; j < w->k; j++) {
+    for (int i = 0; i < MAX_K; i++) w->chi[i] = 0.0f;
+    w->lambda = 0.0f;
+    int k = w->k;
+
+    for (int i = 0; i < k; i++) {
+        for (int j = 0; j < k; j++) {
             float v = rng_range(&rng, -1.0f, 1.0f);
             if (family == 1) {
-                // Sparse strong interactions
                 if (rng_f(&rng) < 0.42f) v = 0.0f;
                 else v = (v > 0 ? 1.0f : -1.0f) * rng_range(&rng, 0.35f, 1.0f);
             } else if (family == 2) {
-                // Cohesive species with asymmetric cross-species links
                 if (i == j) v = rng_range(&rng, 0.25f, 0.95f);
                 else if (rng_f(&rng) < 0.25f) v = 0.0f;
             } else if (family == 3) {
-                // Chiral / predator-prey ring + noise
                 if (i == j) v = rng_range(&rng, 0.3f, 0.85f);
-                else if (j == (i + 1) % w->k) v = rng_range(&rng, 0.35f, 1.0f);
-                else if (i == (j + 1) % w->k) v = rng_range(&rng, -0.95f, -0.25f);
+                else if (j == (i + 1) % k) v = rng_range(&rng, 0.35f, 1.0f);
+                else if (i == (j + 1) % k) v = rng_range(&rng, -0.95f, -0.25f);
                 else v = rng_range(&rng, -0.55f, 0.55f);
             }
             w->matrix[i][j] = v;
+        }
+    }
+
+    if (family == 4) {
+        // Chiral turbines: cohesive clusters + transverse spin forces
+        for (int i = 0; i < k; i++) {
+            w->chi[i] = (i % 2 == 0 ? 1.0f : -1.0f) * rng_range(&rng, 0.12f, 0.26f);
+            for (int j = 0; j < k; j++) {
+                if (i == j) w->matrix[i][j] = rng_range(&rng, 0.35f, 0.90f);
+                else if (rng_f(&rng) < 0.35f) w->matrix[i][j] = 0.0f;
+                else w->matrix[i][j] = rng_range(&rng, -0.80f, 0.75f);
+            }
+        }
+    } else if (family == 5) {
+        // Core-shell vesicles & orbital satellites
+        for (int i = 0; i < k; i++) for (int j = 0; j < k; j++) w->matrix[i][j] = 0.0f;
+        w->matrix[0][0] = rng_range(&rng, 0.75f, 1.00f);
+        w->matrix[1][0] = rng_range(&rng, 0.55f, 0.95f);
+        w->matrix[1][1] = rng_range(&rng, -0.85f, -0.30f);
+        w->matrix[0][1] = rng_range(&rng, -0.30f, 0.15f);
+        w->matrix[2][2] = rng_range(&rng, 0.65f, 0.95f);
+        w->matrix[3][2] = rng_range(&rng, 0.50f, 0.90f);
+        w->matrix[3][3] = rng_range(&rng, -0.80f, -0.25f);
+        for (int s = 4; s < k; s++) {
+            w->matrix[s][s] = rng_range(&rng, -0.40f, 0.40f);
+            w->matrix[s][0] = rng_range(&rng, -0.45f, 0.55f);
+            w->matrix[s][2] = rng_range(&rng, -0.45f, 0.55f);
+        }
+        w->chi[1] = rng_range(&rng, 0.10f, 0.24f);
+        w->chi[3] = -rng_range(&rng, 0.10f, 0.24f);
+    } else if (family == 6) {
+        // Cyclic reaction-diffusion waves on living clusters
+        w->lambda = rng_range(&rng, 0.025f, 0.065f);
+        for (int i = 0; i < k; i++) {
+            w->chi[i] = rng_range(&rng, -0.14f, 0.14f);
+            for (int j = 0; j < k; j++) {
+                if (i == j) w->matrix[i][j] = rng_range(&rng, 0.30f, 0.85f);
+                else if (j == (i + 1) % k) w->matrix[i][j] = rng_range(&rng, 0.25f, 0.85f);
+                else if (i == (j + 1) % k) w->matrix[i][j] = rng_range(&rng, -0.75f, -0.15f);
+                else w->matrix[i][j] = rng_range(&rng, -0.35f, 0.35f);
+            }
+        }
+    } else if (family == 7) {
+        // Skew-symmetric orbital chase + chiral twist
+        for (int i = 0; i < k; i++) for (int j = 0; j < k; j++) w->matrix[i][j] = 0.0f;
+        for (int i = 0; i < k; i++) {
+            w->chi[i] = rng_range(&rng, 0.14f, 0.25f);
+            w->matrix[i][i] = rng_range(&rng, 0.20f, 0.70f);
+            int nxt = (i + 1) % k;
+            float c = rng_range(&rng, 0.45f, 0.95f);
+            w->matrix[i][nxt] = c;
+            w->matrix[nxt][i] = -c * rng_range(&rng, 0.65f, 1.0f);
         }
     }
 }
@@ -115,6 +176,7 @@ static void world_step(World *w) {
 
     float r_max = w->r_max;
     float r_max2 = r_max * r_max;
+    float conv_r2 = 0.25f * r_max2;
     float inv_r_max = 1.0f / r_max;
     float beta = w->beta;
     float inv_beta = 1.0f / beta;
@@ -122,17 +184,23 @@ static void world_step(World *w) {
     float friction = w->friction;
     float scale = w->force_scale * w->dt;
     float dt = w->dt;
+    float lambda = w->lambda;
+    int do_conv = lambda > 1e-5f;
 
     for (int i = 0; i < w->n; i++) {
         float xi = w->p[i].x;
         float yi = w->p[i].y;
-        const float *mrow = w->matrix[w->p[i].kind];
+        int ki = w->p[i].kind;
+        int target_k = (ki + 1) % w->k;
+        const float *mrow = w->matrix[ki];
+        float chi_i = w->chi[ki];
         int gx = (int)(xi * GRID_DIM);
         int gy = (int)(yi * GRID_DIM);
         if (gx >= GRID_DIM) gx = GRID_DIM - 1;
         if (gy >= GRID_DIM) gy = GRID_DIM - 1;
 
         float fx = 0.0f, fy = 0.0f;
+        int close_n = 0, close_c = 0;
 
         for (int dy = -1; dy <= 1; dy++) {
             int ny = gy + dy;
@@ -155,18 +223,29 @@ static void world_step(World *w) {
 
                         float d2 = rx * rx + ry * ry;
                         if (d2 > 1e-10f && d2 < r_max2) {
-                            float dist = sqrtf(d2);
-                            float q = dist * inv_r_max;
-                            float f;
-                            if (q < beta) {
-                                f = q * inv_beta - 1.0f;
-                            } else {
-                                float a = mrow[w->p[j].kind];
-                                f = a * (1.0f - fabsf(2.0f * q - 1.0f - beta) * inv_one_minus_beta);
+                            int kj = w->p[j].kind;
+                            if (do_conv && d2 < conv_r2) {
+                                close_n++;
+                                if (kj == target_k) close_c++;
                             }
-                            float inv_d = f / dist;
-                            fx += rx * inv_d;
-                            fy += ry * inv_d;
+                            float dist = sqrtf(d2);
+                            float inv_dist = 1.0f / dist;
+                            float q = dist * inv_r_max;
+                            if (q < beta) {
+                                float f = (q * inv_beta - 1.0f) * inv_dist;
+                                fx += rx * f;
+                                fy += ry * f;
+                            } else {
+                                float h = 1.0f - fabsf(2.0f * q - 1.0f - beta) * inv_one_minus_beta;
+                                float fr = mrow[kj] * h * inv_dist;
+                                fx += rx * fr;
+                                fy += ry * fr;
+                                if (chi_i != 0.0f) {
+                                    float ft = chi_i * h * inv_dist;
+                                    fx -= ry * ft;
+                                    fy += rx * ft;
+                                }
+                            }
                         }
                     }
                     j = w->next[j];
@@ -176,6 +255,13 @@ static void world_step(World *w) {
 
         w->p[i].vx = w->p[i].vx * friction + fx * scale;
         w->p[i].vy = w->p[i].vy * friction + fy * scale;
+        if (do_conv) {
+            if (close_c > 0 && rng_f(&w->step_rng) < lambda * (float)close_c / (float)(close_n + 4)) {
+                w->next_kind[i] = target_k;
+            } else {
+                w->next_kind[i] = ki;
+            }
+        }
     }
 
     for (int i = 0; i < w->n; i++) {
@@ -185,6 +271,7 @@ static void world_step(World *w) {
         if (y < 0.0f) y += 1.0f; else if (y >= 1.0f) y -= 1.0f;
         w->p[i].x = x;
         w->p[i].y = y;
+        if (do_conv) w->p[i].kind = w->next_kind[i];
     }
 }
 
@@ -194,6 +281,8 @@ typedef struct {
     float density_cv;     // spatial clumping coefficient of variation
     float diversity;      // avg number of distinct species in neighborhood
     float empty_frac;     // fraction of empty 20x20 cells
+    float curl_abs;       // local vorticity magnitude (rad / t.u.)
+    float curl_coh;       // vorticity coherence (0..1, 1 = unified turbine)
     float score;
 } Metrics;
 
@@ -265,17 +354,54 @@ static Metrics measure_world(World *w) {
     m.diversity = div_sum / (float)samples;
     m.alignment = align_cnt > 20 ? (align_sum / align_cnt) : 0.0f;
 
-    // "Edge of chaos" score:
-    // Want moderate speed (not frozen, not boiling), clear clumping (density_cv 1.0..3.0),
-    // positive local alignment (gliders/worms/vortices), multi-species symbiosis (diversity > 2.2),
-    // and open space (empty_frac 0.25..0.85) so organisms have room to move.
-    float s_speed = expf(-powf((m.speed_mean - 0.16f) / 0.11f, 2.0f));
-    float s_clump = expf(-powf((m.density_cv - 1.8f) / 1.0f, 2.0f));
-    float s_empty = (m.empty_frac > 0.15f && m.empty_frac < 0.88f) ? 1.0f : 0.2f;
-    float s_align = fmaxf(0.0f, m.alignment);
-    float s_div = fminf(1.0f, fmaxf(0.0f, (m.diversity - 1.4f) / 2.5f));
+    // Local vorticity (angular velocity omega = L / I) over the 10x10 spatial grid
+    float curl_signed = 0.0f, curl_abs = 0.0f;
+    int curl_seen = 0;
+    for (int c = 0; c < GRID_CELLS; c++) {
+        int i0 = w->head[c];
+        if (i0 < 0) continue;
+        float ax = w->p[i0].x, ay = w->p[i0].y;
+        float mx = 0.0f, my = 0.0f, sx = 0.0f, sy = 0.0f;
+        int cnt = 0;
+        for (int i = i0; i != -1; i = w->next[i]) {
+            float dx = w->p[i].x - ax; if (dx > 0.5f) dx -= 1.0f; else if (dx < -0.5f) dx += 1.0f;
+            float dy = w->p[i].y - ay; if (dy > 0.5f) dy -= 1.0f; else if (dy < -0.5f) dy += 1.0f;
+            mx += dx; my += dy;
+            sx += w->p[i].vx; sy += w->p[i].vy;
+            cnt++;
+        }
+        if (cnt < 3) continue;
+        float rx0 = mx / cnt, ry0 = my / cnt, vx0 = sx / cnt, vy0 = sy / cnt;
+        float L = 0.0f, I = 0.0f;
+        for (int i = i0; i != -1; i = w->next[i]) {
+            float dx = w->p[i].x - ax; if (dx > 0.5f) dx -= 1.0f; else if (dx < -0.5f) dx += 1.0f;
+            float dy = w->p[i].y - ay; if (dy > 0.5f) dy -= 1.0f; else if (dy < -0.5f) dy += 1.0f;
+            float rx = dx - rx0, ry = dy - ry0;
+            float ux = w->p[i].vx - vx0, uy = w->p[i].vy - vy0;
+            L += rx * uy - ry * ux;
+            I += rx * rx + ry * ry;
+        }
+        if (I < 1e-8f) continue;
+        float om = L / I;
+        curl_signed += cnt * om;
+        curl_abs += cnt * fabsf(om);
+        curl_seen += cnt;
+    }
+    if (curl_seen >= 8) {
+        m.curl_abs = curl_abs / (float)curl_seen;
+        m.curl_coh = fabsf(curl_signed) / (curl_abs + 1e-6f);
+    }
 
-    m.score = s_speed * s_clump * s_empty * (0.35f + 1.4f * s_align) * (0.4f + 0.6f * s_div);
+    // Smooth "Edge of chaos" score without hard empty_frac cliff, rewarding vorticity as well
+    float s_speed = expf(-powf((m.speed_mean - 0.16f) / 0.12f, 2.0f));
+    float s_clump = expf(-powf((m.density_cv - 1.8f) / 1.1f, 2.0f));
+    float de = m.empty_frac - 0.58f;
+    float s_empty = expf(-(de * de) / (de < 0.0f ? (0.36f * 0.36f) : (0.28f * 0.28f)));
+    float s_align = fmaxf(0.0f, m.alignment);
+    float s_swirl = fminf(1.0f, m.curl_abs / 3.0f) * (0.35f + 0.65f * m.curl_coh);
+    float s_div = fminf(1.0f, fmaxf(0.0f, (m.diversity - 1.2f) / 2.4f));
+
+    m.score = s_speed * s_clump * s_empty * (0.35f + 1.2f * fmaxf(s_align, s_swirl)) * (0.45f + 0.55f * s_div);
     return m;
 }
 
@@ -588,15 +714,17 @@ int main(int argc, char **argv) {
 
     if (argc >= 2 && strcmp(argv[1], "explore") == 0) {
         int count = argc >= 3 ? atoi(argv[2]) : 160;
+        int only_exotic = (argc >= 4 && strcmp(argv[3], "exotic") == 0);
         w.n = 800;
         for (int s = 1; s <= count; s++) {
-            int family = (s - 1) % 4;
+            int family = only_exotic ? (4 + ((s - 1) % 4)) : ((s - 1) % FAMILY_COUNT);
             generate_matrix(&w, (uint64_t)s, family);
             world_init_particles(&w, (uint64_t)(s * 97 + 13));
             for (int t = 0; t < 320; t++) world_step(&w);
             Metrics m = measure_world(&w);
-            printf("seed=%d family=%d score=%.4f speed=%.3f align=%.3f cv=%.2f div=%.2f empty=%.2f\n",
-                   s, family, m.score, m.speed_mean, m.alignment, m.density_cv, m.diversity, m.empty_frac);
+            printf("seed=%d family=%d score=%.4f speed=%.3f align=%.3f curl=%.2f ccoh=%.2f cv=%.2f div=%.2f empty=%.2f\n",
+                   s, family, m.score, m.speed_mean, m.alignment, m.curl_abs, m.curl_coh,
+                   m.density_cv, m.diversity, m.empty_frac);
         }
         return 0;
     }
@@ -640,7 +768,9 @@ int main(int argc, char **argv) {
         generate_matrix(&w, (uint64_t)seed, family);
         world_init_particles(&w, (uint64_t)(seed * 97 + 13));
         render_specimen(&w, out, 900, 520, 65);
-        printf("{\"seed\":%d,\"family\":%d,\"matrix\":", seed, family);
+        printf("{\"seed\":%d,\"family\":%d,\"lambda\":%.4f,\"chi\":[", seed, family, w.lambda);
+        for (int i = 0; i < w.k; i++) printf("%.3f%s", w.chi[i], i + 1 < w.k ? "," : "");
+        printf("],\"matrix\":");
         print_matrix_json(&w);
         printf("}\n");
         return 0;

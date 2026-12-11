@@ -4,20 +4,33 @@ An autonomous 2D Particle Life terrarium and evolutionary MAP-Elites universe ex
 
 **[Open the live terrarium](https://villhard.github.io/edge-of-chaos/)**
 
-![Atlas of 9 discovered Particle Life universes](atlas.png)
+![Atlas of 12 discovered Particle Life universes](atlas.png)
 
 ## What is this?
 
-In Particle Life, the entire physics of a 2D universe with 6 particle species is defined by a single asymmetric $6 \times 6$ interaction matrix (36 numbers between `-1` and `+1`). Most random matrices produce either a boiling gas or a frozen crystal. A thin slice in between - the *edge of chaos* - spontaneously produces multi-layered cells, ciliated organisms, self-propelled segmented gliders, and predator-prey ecosystems.
+In standard Particle Life, a 2D universe of 6 particle species is governed by an asymmetric $6 \times 6$ radial interaction matrix. Most random matrices collapse into either a boiling gas or a frozen crystal. A thin slice in between - the *edge of chaos* - spontaneously produces multi-layered cells, ciliated eukaryotes, self-propelled segmented gliders, and predator-prey ecosystems.
 
-This repository contains:
-- **`index.html`** - a minimalist, full-bleed single-file Canvas terrarium with no settings panels or audio. On load it drifts endlessly across the 9 discovered worlds, mixing slight random mutations into every transition so the ecosystem evolves continuously without repeating. Drag to attract particles (`Shift` or right-drag to repel); subtle bottom controls let you pause (`Space`), trigger an immediate mutation (`M`), share a captured moment (`#m=...`), or save a PNG.
-- **`sim.c`** - a fast C engine with spatial hashing (`10x10` toroidal grid), random search (`explore`), **MAP-Elites evolutionary search** (`evolve`) across a `5x5` behavioral archive `(speed x alignment)` with crossover and an anti-monoculture genomic novelty guard, and a long-exposure trail renderer (`render` / `render-matrix`).
-- **`specimens/`** - full-resolution long-exposure portraits of all 9 curated universes.
+This project expands those edges of chaos along four axes:
 
-## Discovered Specimens
+1. **Extended Physics (`sim.c` & `index.html`)**
+   - **Transverse chiral spin (`chi[6]`)**: adds a per-species perpendicular force $\chi_a H(q)(-u_y, u_x)$, unlocking spinning pairs, spiral galaxies, and counter-rotating turbines.
+   - **Cyclic contact reactions (`lambda`)**: particles within $0.5\,R_{\max}$ probabilistically convert to the next species $(a+1)\bmod 6$, producing traveling color waves and reaction-diffusion rings on top of living clusters.
+2. **Visual Biomes & Organic Canvas Rendering (`index.html`)**
+   - **6 curated biome palettes** (*Abyssal*, *Dark-field*, *Thermal*, *Ink & Gold*, *Herbarium*, *Aurora*) with gamma-space color interpolation, per-biome trail exposure, and glow intensity.
+   - **Zero-WebGL organic cues**: species-weighted particle radii modulated by adaptive velocity energy, additive bioluminescent halos (`lighter`, no `shadowBlur`), and selective bond filaments collected for free inside the neighbor loop.
+   - **Museum installation chrome**: full-bleed silent canvas with no settings panels or audio, a 1px drift hairline, and automatic idle fade-out of both UI and cursor.
+3. **Autonomous Choreographer (`index.html`)**
+   - **Homeostasis without resets**: decomposes the base matrix into symmetric (cohesive) and antisymmetric (active) parts `S + A`, senses live temperature, spatial dispersion, and novelty, and rescues the universe from crystallization, gas, or boiling via climate regulation, targeted species mutation, and local shock pulses.
+   - **Incommensurate climate cycles**: slow prime-period waves (61-254 s) breathe `R_MAX`, `BETA`, `FRICTION`, `FORCE_SCALE`, and asymmetry so organisms spontaneously condense, divide, and bloom over hours without repeating.
+   - **Ecological succession & Serendipity lock**: transitions shift one species at a time (pioneer species first, climax species last) with storm/quench interludes, automatically slowing down when an unexpectedly lively hybrid emerges mid-transition.
+4. **Evolutionary Search (`sim.c`)**
+   - Fast C engine with `10x10` toroidal spatial hashing, 8 structured matrix families (including chiral turbines, core-shell vesicles, and reactive waves), vorticity metrics (`curl_abs`, `curl_coh`), and a **MAP-Elites** evolutionary archive with crossover and an anti-monoculture genomic novelty guard.
 
-The first 6 universes were discovered by scanning 160 random matrices across 4 families. Specimens 7-9 were evolved using **MAP-Elites** (320 evaluations, 20/25 behavioral niches filled, lifting peak edge-of-chaos fitness from `1.06` to `1.29`):
+## Discovered Specimens (12 Worlds)
+
+- **#1-6**: discovered via random search across 160 matrices.
+- **#7-9**: evolved via **MAP-Elites** across 25 behavioral niches (lifting peak fitness from `1.06` to `1.29`).
+- **#10-12**: discovered with the extended chiral spin (`chi`) and cyclic reaction (`lambda`) physics.
 
 | # | Specimen | Origin | Notes |
 |---|----------|--------|-------|
@@ -30,6 +43,14 @@ The first 6 universes were discovered by scanning 160 random matrices across 4 f
 | 7 | **Corallium Micra** | `MAP-Elites` / slow niche | Shimmering meadow of slow cyan coral polyps and amber micro-colonies (`speed=0.031`). |
 | 8 | **Lotus Annulatus** | `MAP-Elites` / crystal niche | Glowing green-gold worms in cyan force rings alongside drifting violet-coral lotus buds. |
 | 9 | **Mandibula Apex** | `MAP-Elites` / top score `1.29` | Highest-scoring evolved organism: an armored predator with a golden core, pink mandibles, and cyan shell. |
+| 10 | **Turbina Spiralis** | `seed 76` / chiral-skew | Rotating spiral galaxies and vortices driven by transverse spin (`curl=3.80`, `ccoh=0.90`). |
+| 11 | **Chroma Unda** | `seed 47` / reaction-wave | Contact species conversion (`lambda=0.030`) creating color-shifting spheres and concentric planetary rings. |
+| 12 | **Vesicula Duplex** | `seed 30` / core-shell | Chiral core-shell vesicles and twin comet ribbons weaving living knots. |
+
+## Interaction
+
+- **Drag** on the canvas to attract particles (`Shift` or right-drag to repel).
+- **`Space`** pause/resume · **`M`** nudge mutation · **`R`** respawn · **`Share`** copy a compact `#m=...` moment link · **`PNG`** save a frame.
 
 ## Explore & Evolve Locally
 
@@ -38,14 +59,15 @@ Requires any C compiler (`clang` or `gcc`) and optionally `ffmpeg` to convert PP
 ```bash
 clang -O3 -march=native sim.c -lm -o sim
 
-# Random search across 200 universes
-./sim explore 200 | sort -t= -k4 -nr | head -n 20
+# Random search across all 8 families (or only exotic chiral/vesicle/reactive families)
+./sim explore 160 | sort -t= -k4 -nr | head -n 20
+./sim explore 96 exotic | sort -t= -k4 -nr | head -n 20
 
 # MAP-Elites evolutionary search across 25 behavioral niches
 ./sim evolve 280
 
 # Render a seed or an evolved 36-float matrix
-./sim render 147 2 specimen.ppm
+./sim render 76 7 specimen.ppm
 ./sim render-matrix evolved.ppm <36 floats...>
 ffmpeg -y -i specimen.ppm specimen.png
 ```
