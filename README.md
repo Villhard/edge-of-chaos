@@ -12,11 +12,11 @@ In Particle Life, the entire physics of a 2D universe with 6 particle species is
 
 This repository contains:
 - **`index.html`** - a single-file, zero-dependency Canvas terrarium preloaded with 9 discovered universes:
-  - **Live matrix editing & mutation** - click matrix cells to bend physics on the fly, hit **Mutate** to nudge the ecosystem, or drag on the canvas to attract/repel particles (`Shift` or right-drag to repel).
+  - **Live matrix editing, breeding & morphing** - click matrix cells to bend physics on the fly, hit **Mutate** (`M`) to nudge the ecosystem, **Breed** (`B`) to crossbreed with another species without respawning, or **Drift** (`D`) to continuously morph the laws of physics across all 9 worlds. Drag on the canvas to attract/repel particles (`Shift` or right-drag to repel).
   - **Shareable universe links** - hit **Share** to encode the current `6x6` matrix and parameters into a compact `#u=...` URL hash.
   - **Generative Web Audio sonification** - toggle **Sound** (`S`) for a soft 6-voice pentatonic ambient synth driven in real time by each species' kinetic energy.
-  - **Snapshots, telemetry & hotkeys** - download PNG frames (**Snapshot**), watch the live kinetic energy sparkline, and drive with `Space`, `M`, `R`, `S`, `H`, `1`-`9`.
-- **`sim.c`** - a fast C engine with spatial hashing (`10x10` toroidal grid), random search (`explore`), **MAP-Elites evolutionary search** (`evolve`) across a `5x5` behavioral archive `(speed x alignment)`, and a long-exposure trail renderer (`render` / `render-matrix`).
+  - **Snapshots, telemetry & hotkeys** - download PNG frames (`PNG`), watch the live kinetic energy sparkline, and drive with `Space`, `M`, `B`, `D`, `R`, `S`, `H`, `1`-`9`.
+- **`sim.c`** - a fast C engine with spatial hashing (`10x10` toroidal grid), random search (`explore`), **MAP-Elites evolutionary search** (`evolve`) across a `5x5` behavioral archive `(speed x alignment)` with crossover and an anti-monoculture genomic novelty guard, and a long-exposure trail renderer (`render` / `render-matrix`).
 - **`specimens/`** - full-resolution long-exposure portraits of all 9 curated universes.
 
 ## Discovered Specimens

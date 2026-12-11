@@ -411,13 +411,43 @@ static void behavior_bin(const Metrics *m, int *bx, int *by) {
     *by = iy;
 }
 
+static float matrix_rms_dist(const float a[MAX_K][MAX_K], const float b[MAX_K][MAX_K]) {
+    float s = 0.0f;
+    for (int i = 0; i < MAX_K; i++) {
+        for (int j = 0; j < MAX_K; j++) {
+            float d = a[i][j] - b[i][j];
+            s += d * d;
+        }
+    }
+    return sqrtf(s / (float)(MAX_K * MAX_K));
+}
+
+static float archive_min_dist(const float matrix[MAX_K][MAX_K], int skip_idx) {
+    float best = 10.0f;
+    for (int c = 0; c < ARCH_CELLS; c++) {
+        if (c == skip_idx || !g_archive[c].filled) continue;
+        float d = matrix_rms_dist(matrix, g_archive[c].matrix);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
 // Returns the archive index that was written, or -1 if the elite was rejected.
 static int archive_offer(const Metrics *m, const float matrix[MAX_K][MAX_K]) {
     int bx, by;
     behavior_bin(m, &bx, &by);
     int idx = by * ARCH_W + bx;
     Elite *e = &g_archive[idx];
-    if (e->filled && m->score <= e->score) return -1;
+    if (e->filled) {
+        if (m->score <= e->score) return -1;
+        // Anti-monoculture guard: prevent near-clones from another niche from overwriting
+        // a genetically distinct elite unless they achieve a substantial fitness jump.
+        float cand_nov = archive_min_dist(matrix, idx);
+        float prev_nov = archive_min_dist(e->matrix, idx);
+        if (cand_nov < 0.22f && prev_nov >= 0.22f && m->score < e->score + 0.15f) {
+            return -1;
+        }
+    }
     e->filled = 1;
     e->score = m->score;
     e->m = *m;
@@ -488,6 +518,24 @@ static int run_map_elites(World *base, int iterations, int seeds, uint64_t seed)
 
         float child[MAX_K][MAX_K];
         memcpy(child, g_archive[pick].matrix, sizeof(child));
+        // 25% chance to crossbreed with a second distinct elite before mutating.
+        if (rng_f(&rng) < 0.25f) {
+            int mate = -1;
+            for (int tries = 0; tries < 40; tries++) {
+                int c = (int)(rng_f(&rng) * (float)ARCH_CELLS);
+                if (c >= ARCH_CELLS) c = ARCH_CELLS - 1;
+                if (g_archive[c].filled && c != pick) { mate = c; break; }
+            }
+            if (mate >= 0) {
+                for (int i = 0; i < MAX_K; i++) {
+                    for (int j = 0; j < MAX_K; j++) {
+                        float r = rng_f(&rng);
+                        if (r < 0.45f) child[i][j] = g_archive[mate].matrix[i][j];
+                        else if (r < 0.65f) child[i][j] = 0.5f * (child[i][j] + g_archive[mate].matrix[i][j]);
+                    }
+                }
+            }
+        }
         mutate_matrix(child, &rng);
 
         Metrics m = evaluate_matrix(base, child);
@@ -517,8 +565,9 @@ static int run_map_elites(World *base, int iterations, int seeds, uint64_t seed)
     for (int c = 0; c < ARCH_CELLS; c++) {
         const Elite *e = &g_archive[c];
         if (!e->filled) continue;
-        printf("ELITE cell=%d,%d score=%.6f speed=%.6f align=%.6f cv=%.6f div=%.6f empty=%.6f matrix=",
-               c % ARCH_W, c / ARCH_W, e->score, e->m.speed_mean, e->m.alignment,
+        float nov = archive_min_dist(e->matrix, c);
+        printf("ELITE cell=%d,%d score=%.6f novelty=%.3f speed=%.6f align=%.6f cv=%.6f div=%.6f empty=%.6f matrix=",
+               c % ARCH_W, c / ARCH_W, e->score, nov < 9.0f ? nov : 0.0f, e->m.speed_mean, e->m.alignment,
                e->m.density_cv, e->m.diversity, e->m.empty_frac);
         print_matrix_array(e->matrix, base->k);
         printf("\n");

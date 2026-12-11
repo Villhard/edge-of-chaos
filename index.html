@@ -177,7 +177,10 @@
 <div class="hud" id="hud">
   <div class="header">
     <span class="title">Edge of Chaos</span>
-    <button class="icon-btn" id="closeHud" title="Hide panel (H)">×</button>
+    <div style="display:flex;gap:4px;align-items:center;">
+      <button class="icon-btn" id="btnSnap" title="Download a PNG snapshot" style="font-size:11px;letter-spacing:0.04em;">PNG</button>
+      <button class="icon-btn" id="closeHud" title="Hide panel (H)">×</button>
+    </div>
   </div>
 
   <div class="preset-grid" id="presets"></div>
@@ -191,14 +194,15 @@
 
   <div class="actions">
     <button class="btn" id="btnMutate" title="Mutate matrix (M)">Mutate</button>
+    <button class="btn" id="btnBreed" title="Crossbreed with another preset (B)">Breed</button>
+    <button class="btn" id="btnDrift" title="Continuously morph physics across presets (D)">Drift</button>
     <button class="btn" id="btnRandom" title="Generate a random universe">Random</button>
+  </div>
+  <div class="actions">
     <button class="btn" id="btnReset" title="Respawn particles (R)">Respawn</button>
     <button class="btn" id="btnPause" title="Pause / resume (Space)">Pause</button>
-  </div>
-  <div class="actions alt">
-    <button class="btn" id="btnShare" title="Copy a shareable link to this universe">Share</button>
     <button class="btn" id="btnSound" title="Toggle ambient sonification (S)">Sound</button>
-    <button class="btn" id="btnSnap" title="Download a PNG snapshot">Snapshot</button>
+    <button class="btn" id="btnShare" title="Copy a shareable link to this universe">Share</button>
   </div>
 
   <div class="slider-row">
@@ -219,7 +223,7 @@
 
   <div class="hint">
     Drag to attract · Shift or right-drag to repel.<br>
-    Space pause · M mutate · R respawn · S sound · H hide · 1–9 presets
+    Space pause · M mutate · B breed · D drift · R respawn · S sound · H hide · 1–9 presets
   </div>
 </div>
 
@@ -352,6 +356,7 @@ function respawn() {
 
 function loadPreset(idx) {
   if (!PRESETS.length || idx < 0 || idx >= PRESETS.length) return;
+  if (typeof drifting !== "undefined" && drifting) setDrifting(false);
   activePreset = idx;
   const p = PRESETS[idx];
   for (let i = 0; i < K; i++) {
@@ -1016,9 +1021,81 @@ function setPaused(value) {
   if (audioReady) syncAudio();
 }
 
+/* ------------------------------------------------------------------ *
+ * Crossbreeding & Continuous Morphing (Drift)
+ * ------------------------------------------------------------------ */
+
+let drifting = false;
+let driftFrom = 0;
+let driftTo = 1;
+let driftProgress = 0;
+const DRIFT_DURATION_MS = 22000;
+let lastDriftT = performance.now();
+
+function setDrifting(on) {
+  drifting = !!on && PRESETS.length >= 2;
+  const btn = document.getElementById("btnDrift");
+  btn.classList.toggle("active", drifting);
+  btn.textContent = drifting ? "Drift On" : "Drift";
+  if (drifting) {
+    driftFrom = activePreset >= 0 ? activePreset : 0;
+    driftTo = (driftFrom + 1) % PRESETS.length;
+    driftProgress = 0;
+    lastDriftT = performance.now();
+    document.querySelectorAll(".preset-btn").forEach(el => el.classList.remove("active"));
+    toast("Morphing physics continuously");
+  }
+}
+
+function stepDrift(now) {
+  if (!drifting || PRESETS.length < 2) return;
+  const dtMs = Math.min(100, Math.max(0, now - lastDriftT));
+  lastDriftT = now;
+  driftProgress += dtMs / DRIFT_DURATION_MS;
+  if (driftProgress >= 1) {
+    driftProgress -= 1;
+    driftFrom = driftTo;
+    driftTo = (driftTo + 1) % PRESETS.length;
+  }
+  const t = 0.5 - 0.5 * Math.cos(Math.PI * driftProgress);
+  const mA = PRESETS[driftFrom].matrix;
+  const mB = PRESETS[driftTo].matrix;
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      matrix[i][j] = mA[i][j] * (1 - t) + mB[i][j] * t;
+    }
+  }
+}
+
+function breedMatrix() {
+  if (PRESETS.length < 2) return;
+  if (drifting) setDrifting(false);
+  const currentName = activePreset >= 0 && PRESETS[activePreset] ? PRESETS[activePreset].name : "Custom";
+  let partnerIdx = Math.floor(Math.random() * PRESETS.length);
+  if (partnerIdx === activePreset) partnerIdx = (partnerIdx + 1) % PRESETS.length;
+  const partner = PRESETS[partnerIdx];
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      const r = Math.random();
+      if (r < 0.45) {
+        matrix[i][j] = partner.matrix[i][j];
+      } else if (r < 0.70) {
+        matrix[i][j] = 0.5 * (matrix[i][j] + partner.matrix[i][j]);
+      }
+    }
+  }
+  activePreset = -1;
+  document.querySelectorAll(".preset-btn").forEach(el => el.classList.remove("active"));
+  document.getElementById("presetNote").textContent =
+    `Hybrid: ${currentName} × ${partner.name} - live organisms adapting without respawn.`;
+  renderMatrixUI();
+  toast(`Bred with ${partner.name}`);
+}
+
 let frames = 0, lastT = performance.now();
 function loop(now) {
   if (!paused) {
+    stepDrift(now);
     step();
     draw();
     frames++;
@@ -1030,6 +1107,12 @@ function loop(now) {
     document.getElementById("statText").textContent =
       `${N} particles · ${rate} · ${meanEnergy.toFixed(3)} energy`;
     recordEnergy(meanEnergy);
+    if (drifting && !paused) {
+      renderMatrixUI();
+      const pct = Math.round(driftProgress * 100);
+      document.getElementById("presetNote").textContent =
+        `Drifting: ${PRESETS[driftFrom].name} → ${PRESETS[driftTo].name} (${pct}%)`;
+    }
     frames = 0;
     lastT = now;
   }
@@ -1037,8 +1120,10 @@ function loop(now) {
 }
 
 // Controls
-document.getElementById("btnMutate").onclick = mutateMatrix;
-document.getElementById("btnRandom").onclick = randomMatrix;
+document.getElementById("btnMutate").onclick = () => { if (drifting) setDrifting(false); mutateMatrix(); };
+document.getElementById("btnBreed").onclick = breedMatrix;
+document.getElementById("btnDrift").onclick = () => setDrifting(!drifting);
+document.getElementById("btnRandom").onclick = () => { if (drifting) setDrifting(false); randomMatrix(); };
 document.getElementById("btnReset").onclick = respawn;
 document.getElementById("btnPause").onclick = () => setPaused(!paused);
 document.getElementById("btnShare").onclick = shareUniverse;
@@ -1070,7 +1155,11 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (!e.repeat) setPaused(!paused);
   } else if (key === "m" || key === "M") {
-    if (!e.repeat) mutateMatrix();
+    if (!e.repeat) { if (drifting) setDrifting(false); mutateMatrix(); }
+  } else if (key === "b" || key === "B") {
+    if (!e.repeat) breedMatrix();
+  } else if (key === "d" || key === "D") {
+    if (!e.repeat) setDrifting(!drifting);
   } else if (key === "r" || key === "R") {
     if (!e.repeat) respawn();
   } else if (key === "h" || key === "H") {
