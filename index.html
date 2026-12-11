@@ -471,12 +471,15 @@ const oStart = new Int32Array(MAXG * MAXG);
 const oCur = new Int32Array(MAXG * MAXG);
 const oldToNew = new Int32Array(MAX_N);
 
-// LUT force tables (2048 entries x 4 = 32 KB, fits cleanly in L1 cache)
-const LUT_N = 2048;
-const REP = new Float32Array(LUT_N + 2);
-const ATT = new Float32Array(LUT_N + 2);
-const PHW = new Float32Array(LUT_N + 2);
-const HT  = new Float32Array(LUT_N + 2);
+// Per-species LUT force tables (6 species x 1024 entries x 4 = 96 KB, zero sqrt/div in hot loop)
+const LUT_N = 1024;
+const LSTRIDE = LUT_N + 2;
+const REP = new Float32Array(K * LSTRIDE);
+const ATT = new Float32Array(K * LSTRIDE);
+const PHW = new Float32Array(K * LSTRIDE);
+const HT  = new Float32Array(K * LSTRIDE);
+const lutSK = new Float64Array(K);
+const invRK = new Float64Array(K);
 const MF  = new Float64Array(36);
 const SEL = new Float64Array(36);
 const TGT = new Int32Array(6);
@@ -484,6 +487,21 @@ for (let a = 0; a < 6; a++) {
   TGT[a] = (a + 1) % 6;
   for (let b = 0; b < 6; b++) SEL[a * 6 + b] = a === b ? 1 : b === (a + 1) % 6 ? 0.35 : 0;
 }
+// Per-species physical traits: mass, friction offset, interaction reach, core beta offset
+const massK = Float32Array.from([1.0, 0.72, 1.48, 0.86, 1.24, 0.64]);
+const invMassK = new Float32Array(K);
+const fricOffK = Float32Array.from([0.0, 0.025, -0.035, 0.015, -0.02, 0.03]);
+const fricK = new Float32Array(K);
+const reachK = Float32Array.from([1.0, 0.82, 0.94, 0.76, 0.88, 1.0]);
+const betaOffK = Float32Array.from([0.0, -0.05, 0.06, -0.03, 0.04, -0.06]);
+const KIND_R = new Float32Array(K);
+function syncDerivedSpecies() {
+  for (let k = 0; k < K; k++) {
+    invMassK[k] = 1 / massK[k];
+    KIND_R[k] = 0.62 + 0.42 * Math.sqrt(massK[k]);
+  }
+}
+syncDerivedSpecies();
 const FX = new Float64Array(MAX_N), FY = new Float64Array(MAX_N);
 const SW = new Float64Array(MAX_N), SVX = new Float64Array(MAX_N), SVY = new Float64Array(MAX_N);
 const CN = new Float64Array(MAX_N), CC = new Float64Array(MAX_N), RL = new Float64Array(MAX_N);
@@ -508,7 +526,6 @@ const omK = Float32Array.from([0.008, 0.0095, 0.011, 0.0125, 0.014, 0.016]);
 let PJ = 0, PK = 0, PA = 0;
 let quorumG = 0, qOn = 2.25, qOff = 1.25;
 
-const KIND_R = [1.0, 0.86, 1.14, 0.90, 1.06, 0.82];
 let speedRef = 0.004 * SCALE;
 let lastMaxS2 = 1e-6;
 
@@ -752,12 +769,28 @@ function mutateCopy(m, strength) {
   return out;
 }
 
+function seededTraits(name) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619) >>> 0;
+  const rnd = () => { h = (Math.imul(h, 1664525) + 1013904223) >>> 0; return h / 4294967296; };
+  const mass = new Float32Array(K), fricOff = new Float32Array(K);
+  const reach = new Float32Array(K), betaOff = new Float32Array(K);
+  for (let k = 0; k < K; k++) {
+    mass[k]    = 0.62 + rnd() * 1.08;        // 0.62..1.70 (agile sprites <-> heavy nuclei)
+    fricOff[k] = (rnd() * 2 - 1) * 0.038;    // -0.038..+0.038 (viscous membranes <-> slick gliders)
+    reach[k]   = 0.74 + rnd() * 0.26;        // 0.74..1.00 * R_MAX (short-range <-> scouts)
+    betaOff[k] = (rnd() * 2 - 1) * 0.065;    // -0.065..+0.065 (soft compact <-> puffy shells)
+  }
+  return { mass, fricOff, reach, betaOff };
+}
+
 function makeWorldState(w, idx, mutateStrength) {
   const chi = w.chi ? Float32Array.from(w.chi) : new Float32Array(K);
   if (!w.chi && mutateStrength > 0 && Math.random() < 0.25) {
     for (let k = 0; k < K; k++) chi[k] = (Math.random() * 2 - 1) * 0.12;
   }
   const ph = w.phase ? [w.phase[0], w.phase[1], w.phase[2]] : [0, 0, 0];
+  const tr = seededTraits(w.name);
   return {
     idx,
     name: w.name,
@@ -768,6 +801,10 @@ function makeWorldState(w, idx, mutateStrength) {
     align: w.align || 0,
     phase: ph,
     quorum: w.quorum || 0,
+    mass: tr.mass,
+    fricOff: tr.fricOff,
+    reach: tr.reach,
+    betaOff: tr.betaOff,
   };
 }
 
@@ -824,6 +861,13 @@ function applyWorldScalars(w) {
   PK = w.phase[1];
   PA = w.phase[2];
   quorumG = w.quorum;
+  if (w.mass) {
+    massK.set(w.mass);
+    fricOffK.set(w.fricOff);
+    reachK.set(w.reach);
+    betaOffK.set(w.betaOff);
+    syncDerivedSpecies();
+  }
 }
 
 function respawn() {
@@ -862,7 +906,15 @@ function startFrom(state, holdMs) {
 function nudgeMutation() {
   const m = mutateCopy(base, 0.24);
   const chi = new Float32Array(K);
-  for (let k = 0; k < K; k++) chi[k] = clamp(chiVec[k] + (Math.random() * 2 - 1) * 0.12, -0.25, 0.25);
+  const mass = new Float32Array(K), fricOff = new Float32Array(K);
+  const reach = new Float32Array(K), betaOff = new Float32Array(K);
+  for (let k = 0; k < K; k++) {
+    chi[k] = clamp(chiVec[k] + (Math.random() * 2 - 1) * 0.12, -0.25, 0.25);
+    mass[k] = clamp(massK[k] + (Math.random() * 2 - 1) * 0.28, 0.55, 1.8);
+    fricOff[k] = clamp(fricOffK[k] + (Math.random() * 2 - 1) * 0.02, -0.045, 0.04);
+    reach[k] = clamp(reachK[k] + (Math.random() * 2 - 1) * 0.12, 0.70, 1.0);
+    betaOff[k] = clamp(betaOffK[k] + (Math.random() * 2 - 1) * 0.03, -0.075, 0.075);
+  }
   srcWorld = {
     idx: -1, name: "Mutant", matrix: m, chi,
     lambda: convLambda,
@@ -870,6 +922,7 @@ function nudgeMutation() {
     align: clamp(alignG + (Math.random() * 2 - 1) * 0.08, 0, 0.28),
     phase: [PJ, PK, PA],
     quorum: clamp(quorumG + (Math.random() * 2 - 1) * 0.25, 0, 0.8),
+    mass, fricOff, reach, betaOff,
   };
   applyWorldScalars(srcWorld);
   dstWorld = pickNextTarget(dstWorld ? dstWorld.idx : -1);
@@ -920,7 +973,16 @@ function stepDrift(dtMs) {
     for (let j = 0; j < K; j++) base[i][j] = a[i][j] + (b[i][j] - a[i][j]) * e;
   }
   const s = 0.5 - 0.5 * Math.cos(Math.PI * driftT);
-  for (let k = 0; k < K; k++) chiVec[k] = srcWorld.chi[k] * (1 - s) + dstWorld.chi[k] * s;
+  for (let k = 0; k < K; k++) {
+    chiVec[k] = srcWorld.chi[k] * (1 - s) + dstWorld.chi[k] * s;
+    if (srcWorld.mass && dstWorld.mass) {
+      massK[k] = srcWorld.mass[k] * (1 - s) + dstWorld.mass[k] * s;
+      fricOffK[k] = srcWorld.fricOff[k] * (1 - s) + dstWorld.fricOff[k] * s;
+      reachK[k] = srcWorld.reach[k] * (1 - s) + dstWorld.reach[k] * s;
+      betaOffK[k] = srcWorld.betaOff[k] * (1 - s) + dstWorld.betaOff[k] * s;
+    }
+  }
+  syncDerivedSpecies();
   convLambda = srcWorld.lambda * (1 - s) + dstWorld.lambda * s;
   springG = srcWorld.spring * (1 - s) + dstWorld.spring * s;
   alignG = srcWorld.align * (1 - s) + dstWorld.align * s;
@@ -976,10 +1038,12 @@ function decodeState(code) {
       qm = bin.charCodeAt(idx++) / 255;
       pj = (bin.charCodeAt(idx++) / 255) * 0.6;
     }
+    const tr = seededTraits("Shared Moment");
     return {
       idx: -1, name: "Shared Moment", matrix: m, chi, lambda: lam,
       spring: sp, align: al, quorum: qm,
       phase: pj > 0.01 ? [pj, 0.08, 0.9] : [0, 0, 0],
+      mass: tr.mass, fricOff: tr.fricOff, reach: tr.reach, betaOff: tr.betaOff,
     };
   } catch (_) {
     return null;
@@ -1092,16 +1156,24 @@ function sortParticles() {
 }
 
 function buildLUT() {
-  const b = BETA, inv1b = 1 / (1 - b);
-  for (let k = 0; k < LUT_N; k++) {
-    const q = Math.sqrt((k + 0.5) / LUT_N);
-    REP[k] = q < b ? (q / b - 1) / q : 0;
-    const h = q < b ? 0 : 1 - Math.abs(2 * q - 1 - b) * inv1b;
-    HT[k] = h;
-    ATT[k] = h / q;
-    PHW[k] = 1 - q;
+  for (let s = 0; s < K; s++) {
+    const b = clamp(BETA + betaOffK[s], 0.16, 0.46);
+    const inv1b = 1 / (1 - b);
+    const off = s * LSTRIDE;
+    for (let k = 0; k < LUT_N; k++) {
+      const q = Math.sqrt((k + 0.5) / LUT_N);
+      REP[off + k] = q < b ? (q / b - 1) / q : 0;
+      const h = q < b ? 0 : 1 - Math.abs(2 * q - 1 - b) * inv1b;
+      HT[off + k] = h;
+      ATT[off + k] = h / q;
+      PHW[off + k] = 1 - q;
+    }
+    REP[off + LUT_N] = 0; ATT[off + LUT_N] = 0; HT[off + LUT_N] = 0; PHW[off + LUT_N] = 0;
+    const rk = R_MAX * reachK[s];
+    lutSK[s] = LUT_N / (rk * rk);
+    invRK[s] = 1 / rk;
+    fricK[s] = clamp(FRICTION + fricOffK[s], 0.72, 0.935);
   }
-  REP[LUT_N] = 0; ATT[LUT_N] = 0; HT[LUT_N] = 0; PHW[LUT_N] = 0;
 }
 
 function stepSprings() {
@@ -1143,8 +1215,8 @@ function makeKernel(m) {
   const P = m & 1, A = m & 2, Q = m & 4, V = m & 8, S = m & 16;
   const src = `
   const {XY,kind,vx,vy,cth,sth,aiA2,CHIP,QG,FX,FY,CN,CC,RL,SW,SVX,SVY,PSa,PWa,oStart,oCount,
-         REP,ATT,PHW,HT,MF,SEL,TGT,spCand,spCandD2,spDeg,spNb0,spNb1,lineData} = ctx;
-  const gG=ctx.G, lutS=ctx.lutS, LN=ctx.LN, convR2=ctx.convR2, alR2=ctx.alR2, invAlR2=1/alR2;
+         REP,ATT,PHW,HT,MF,SEL,TGT,lutSK,spCand,spCandD2,spDeg,spNb0,spNb1,lineData} = ctx;
+  const gG=ctx.G, LN=ctx.LN, LS=ctx.LS, convR2=ctx.convR2, alR2=ctx.alR2, invAlR2=1/alR2;
   const lineLo=ctx.lineLo, lineHi=ctx.lineHi, ca=ctx.ca, sa=ctx.sa, PJ=ctx.PJ, spMinD2=ctx.spMinD2, spMaxD2=ctx.spMaxD2;
   const CAP=ctx.CAP, frame=ctx.frame, MAXL=ctx.MAXL;
   let lineCount=0;
@@ -1152,6 +1224,7 @@ function makeKernel(m) {
     const c0=gy*gG+gx, a0=oStart[c0], a1=a0+oCount[c0];
     for (let i=a0;i<a1;i++) {
       const xi=XY[2*i], yi=XY[2*i+1], ki=kind[i], ki6=ki*6, tki=TGT[ki];
+      const lutSi=lutSK[ki], offI=ki*LS;
       const chiI=CHIP[i], qgI=QG[i], vxi=vx[i], vyi=vy[i];
       ${Q ? "const aI=aiA2[i];" : ""}
       ${P ? "const ci=cth[i], si=sth[i];" : ""}
@@ -1169,19 +1242,23 @@ function makeKernel(m) {
         for (let j=(n===0?i+1:js)+off; j<je; j+=st) {
           const rx=XY[2*j]-xs, ry=XY[2*j+1]-ys;
           const d2=rx*rx+ry*ry;
-          let k=(d2*lutS)|0; k = k < LN ? k : LN;
           const kj=kind[j];
-          const rep=REP[k], att=ATT[k];
+          let li=(d2*lutSi)|0; li = li < LN ? li : LN;
+          let lj=(d2*lutSK[kj])|0; lj = lj < LN ? lj : LN;
+          const ii=offI+li, jj=kj*LS+lj;
+          const repI=REP[ii], attI=ATT[ii];
+          const repJ=REP[jj], attJ=ATT[jj];
           let aij=MF[ki6+kj], aji=MF[kj*6+ki];
           ${Q ? "if (kj===ki){aij*=qgI;aji*=QG[j];}" : ""}
           ${P ? `{const cj=cth[j], sj=sth[j];
             const cosD=cj*ci+sj*si, sinD=sj*ci-cj*si;
-            const pw=PHW[k]*st, pf=1+PJ*cosD;
+            const pf=1+PJ*cosD;
             aij*=pf; aji*=pf;
-            psI+=pw*(sinD*ca-cosD*sa); pwI+=pw;
-            PSa[j]+=pw*(-sinD*ca-cosD*sa); PWa[j]+=pw;}` : ""}
-          const gi=(rep+aij*att)*st, gj=(rep+aji*att)*st;
-          const ti=chiI*att*st, tj=CHIP[j]*att*st;
+            const pwi=PHW[ii]*st, pwj=PHW[jj]*st;
+            psI+=pwi*(sinD*ca-cosD*sa); pwI+=pwi;
+            PSa[j]+=pwj*(-sinD*ca-cosD*sa); PWa[j]+=pwj;}` : ""}
+          const gi=(repI+aij*attI)*st, gj=(repJ+aji*attJ)*st;
+          const ti=chiI*attI*st, tj=CHIP[j]*attJ*st;
           fxi+=rx*gi-ry*ti; fyi+=ry*gi+rx*ti;
           FX[j]+=ry*tj-rx*gj; FY[j]-=ry*gj+rx*tj;
           ${(Q || V) ? `if (d2<convR2) {
@@ -1199,7 +1276,7 @@ function makeKernel(m) {
               MF[ki6+kj]>0.20 && MF[kj*6+ki]>0.20 && spNb0[i]!==j && spNb1[i]!==j) {
             if (d2<spCandD2[i]){spCandD2[i]=d2;spCand[i]=j;}
             if (d2<spCandD2[j]){spCandD2[j]=d2;spCand[j]=i;}
-          }` : `if (((i+j)&15)===0 && lineCount<MAXL && d2>lineLo && d2<lineHi && aij*HT[k]>0.35) {
+          }` : `if (((i+j)&15)===0 && lineCount<MAXL && d2>lineLo && d2<lineHi && aij*HT[ii]>0.35) {
             const o=lineCount*4;
             lineData[o]=xi; lineData[o+1]=yi; lineData[o+2]=xi+rx; lineData[o+3]=yi+ry;
             lineCount++;
@@ -1257,7 +1334,7 @@ function step() {
   if (doQuorum) RL.fill(0, 0, Nact);
   if (doPhase) { PSa.fill(0, 0, Nact); PWa.fill(0, 0, Nact); }
 
-  const R2 = R_MAX * R_MAX, invR = 1 / R_MAX, lutS = LUT_N / R2;
+  const R2 = R_MAX * R_MAX;
   const convR2 = 0.25 * R2, alR2 = 0.64 * R2;
   const lineLo = 0.1764 * R2, lineHi = 0.7396 * R2;
   const ca = doPhase ? Math.cos(PA) : 1, sa = doPhase ? Math.sin(PA) : 0;
@@ -1270,10 +1347,10 @@ function step() {
   kctx.SW = SW; kctx.SVX = SVX; kctx.SVY = SVY; kctx.PSa = PSa; kctx.PWa = PWa;
   kctx.oStart = oStart; kctx.oCount = oCount;
   kctx.REP = REP; kctx.ATT = ATT; kctx.PHW = PHW; kctx.HT = HT;
-  kctx.MF = MF; kctx.SEL = SEL; kctx.TGT = TGT;
+  kctx.MF = MF; kctx.SEL = SEL; kctx.TGT = TGT; kctx.lutSK = lutSK;
   kctx.spCand = spCand; kctx.spCandD2 = spCandD2; kctx.spDeg = spDeg; kctx.spNb0 = spNb0; kctx.spNb1 = spNb1;
   kctx.lineData = lineData;
-  kctx.G = G; kctx.lutS = lutS; kctx.LN = LUT_N; kctx.convR2 = convR2; kctx.alR2 = alR2;
+  kctx.G = G; kctx.LN = LUT_N; kctx.LS = LSTRIDE; kctx.convR2 = convR2; kctx.alR2 = alR2;
   kctx.lineLo = lineLo; kctx.lineHi = lineHi; kctx.ca = ca; kctx.sa = sa; kctx.PJ = PJ;
   kctx.spMinD2 = spMinD2; kctx.spMaxD2 = spMaxD2; kctx.CAP = MAX_PER_CELL; kctx.frame = frame; kctx.MAXL = MAX_LINES;
 
@@ -1289,7 +1366,8 @@ function step() {
 
   for (let i = 0; i < Nact; i++) {
     const xi = px[i], yi = py[i], ki = kind[i];
-    let fx = spFx[i] + FX[i] * invR, fy = spFy[i] + FY[i] * invR;
+    const invRi = invRK[ki];
+    let fx = spFx[i] + FX[i] * invRi, fy = spFy[i] + FY[i] * invRi;
 
     if (pointer.active) {
       let rx = pointer.x - xi, ry = pointer.y - yi;
@@ -1312,8 +1390,9 @@ function step() {
       }
     }
 
-    let nvx = vx[i] * FRICTION + fx * fdt;
-    let nvy = vy[i] * FRICTION + fy * fdt;
+    const fdtM = fdt * invMassK[ki];
+    let nvx = vx[i] * fricK[ki] + fx * fdtM;
+    let nvy = vy[i] * fricK[ki] + fy * fdtM;
     if (doAlign && SW[i] > 0) {
       const kAl = alignG / (SW[i] + 2);
       nvx += kAl * (SVX[i] - SW[i] * vx[i]);

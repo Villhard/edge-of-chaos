@@ -12,7 +12,8 @@ In standard Particle Life, a 2D universe of 6 particle species is governed by an
 
 This project expands those edges of chaos along four axes:
 
-1. **Extended Particle Interactions (`sim.c` & `index.html`)**
+1. **Extended Particle Interactions & Per-Species Physics (`sim.c` & `index.html`)**
+   - **Per-species physical traits**: each of the 6 colors has its own mass (coupled to visual radius `sqrt(mass)`), viscosity/friction, perception radius (`0.74-1.0 * R_MAX`), and repulsion core width (`beta` offset) - interpolated smoothly during drift and mutated alongside the interaction matrix.
    - **Transverse chiral spin (`chi[6]`)**: adds a per-species perpendicular force $\chi_a H(q)(-u_y, u_x)$, unlocking spinning pairs, spiral galaxies, and counter-rotating turbines.
    - **Cyclic contact reactions (`lambda`)**: particles within $0.5\,R_{\max}$ probabilistically convert to the next species $(a+1)\bmod 6$, producing traveling color waves and reaction-diffusion rings on top of living clusters.
    - **Temporary valence-limited elastic springs (`spring`)**: mutually attracting particles within capture distance form up to 400 damped elastic bonds (valence `<= 2`, lifetime 1.5-4 s) that stretch into chains, loops, and snap back when overextended.
