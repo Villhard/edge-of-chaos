@@ -100,6 +100,14 @@ const PALETTES = [
     colors: ["#9bd47a", "#e8c468", "#d96c4f", "#7cbfae", "#c9a0dc", "#efe9d2"] },
   { name: "Aurora",     bg: "#030812", trail: 0.10, glow: 0.16,
     colors: ["#8ffff0", "#5ec8ff", "#a78bfa", "#86ffb0", "#ffe9a8", "#eaf6ff"] },
+  { name: "Biolume",    bg: "#020510", trail: 0.10, glow: 0.17,
+    colors: ["#00f5d4", "#ff2a85", "#b8ff3b", "#3d8bff", "#ff9e3d", "#e3f8ff"] },
+  { name: "Volcanic",   bg: "#0b0403", trail: 0.15, glow: 0.12,
+    colors: ["#ff5722", "#ffca3a", "#e63946", "#4cc9f0", "#f4a261", "#ede0d4"] },
+  { name: "Porcelain",  bg: "#05070a", trail: 0.13, glow: 0.09,
+    colors: ["#64b5f6", "#80cbc4", "#ff8a80", "#ffd54f", "#ce93d8", "#f5f1e6"] },
+  { name: "Ultraviolet",bg: "#05020c", trail: 0.10, glow: 0.16,
+    colors: ["#c77dff", "#ff4d9e", "#56cfe1", "#72efdd", "#ffd166", "#f0e6ff"] },
 ];
 
 // PRESETS_START
@@ -169,6 +177,32 @@ const WORLDS = [
     spring: 0.45,
     chi: [0.000,0.237,0.000,-0.166,0.000,0.000],
     matrix: [[0.865,-0.123,0.000,0.000,0.000,0.000],[0.809,-0.349,0.000,0.000,0.000,0.000],[0.000,0.000,0.885,0.000,0.000,0.000],[0.000,0.000,0.519,-0.540,0.000,0.000],[0.471,0.000,0.417,0.000,0.342,0.000],[-0.029,0.000,0.085,0.000,0.000,0.099]]
+  },
+  {
+    name: "Vortex Chiralis",
+    align: 0.20,
+    chi: [0.21,-0.19,0.22,-0.20,0.18,-0.17],
+    matrix: [[0.62,0.54,-0.38,0.00,0.12,-0.45],[-0.52,0.58,0.61,-0.34,0.00,0.18],[0.15,-0.49,0.64,0.55,-0.42,0.00],[0.00,0.22,-0.51,0.59,0.58,-0.36],[-0.38,0.00,0.19,-0.53,0.63,0.52],[0.56,-0.41,0.00,0.14,-0.48,0.60]]
+  },
+  {
+    name: "Siphonophora",
+    spring: 0.78,
+    quorum: 0.42,
+    matrix: [[0.82,0.68,-0.45,0.00,0.00,-0.30],[-0.35,0.74,0.72,-0.48,0.00,0.00],[0.00,-0.38,0.79,0.66,-0.52,0.00],[0.00,0.00,-0.40,0.72,0.70,-0.46],[-0.44,0.00,0.00,-0.36,0.76,0.64],[0.62,-0.50,0.00,0.00,-0.32,0.78]]
+  },
+  {
+    name: "Aurelia Pulsa",
+    quorum: 0.74,
+    align: 0.10,
+    phase: [0.30, 0.08, 0.90],
+    matrix: [[0.88,-0.22,0.46,-0.64,0.18,-0.12],[0.52,0.76,-0.34,0.28,-0.58,0.14],[-0.28,0.60,0.82,-0.24,0.36,-0.52],[0.42,-0.36,0.54,0.74,-0.30,0.22],[-0.54,0.32,-0.26,0.58,0.84,-0.28],[0.24,-0.48,0.30,-0.22,0.50,0.79]]
+  },
+  {
+    name: "Nautilus Gyra",
+    lambda: 0.026,
+    align: 0.14,
+    chi: [0.16,0.12,0.18,0.11,0.15,0.13],
+    matrix: [[0.52,0.82,-0.24,0.00,-0.18,-0.68],[-0.64,0.48,0.84,-0.22,0.00,-0.15],[-0.14,-0.66,0.54,0.80,-0.26,0.00],[0.00,-0.16,-0.62,0.50,0.82,-0.24],[-0.22,0.00,-0.18,-0.68,0.56,0.78],[0.80,-0.20,0.00,-0.14,-0.64,0.46]]
   }
 ];
 // PRESETS_END
@@ -471,11 +505,10 @@ const oStart = new Int32Array(MAXG * MAXG);
 const oCur = new Int32Array(MAXG * MAXG);
 const oldToNew = new Int32Array(MAX_N);
 
-// Per-species LUT force tables (6 species x 1024 entries x 4 = 96 KB, zero sqrt/div in hot loop)
+// Interleaved per-species LUT (RA[2*idx]=REP, RA[2*idx+1]=ATT) for better cache locality
 const LUT_N = 1024;
 const LSTRIDE = LUT_N + 2;
-const REP = new Float32Array(K * LSTRIDE);
-const ATT = new Float32Array(K * LSTRIDE);
+const RA  = new Float32Array(K * LSTRIDE * 2);
 const PHW = new Float32Array(K * LSTRIDE);
 const HT  = new Float32Array(K * LSTRIDE);
 const lutSK = new Float64Array(K);
@@ -738,11 +771,38 @@ function choreograph() {
   }
 }
 
+const DRIFT_MODES = [
+  { id: "succession", label: "" },
+  { id: "symmetry",   label: "Symmetry" },
+  { id: "vortex",     label: "Vortex" },
+  { id: "detour",     label: "Detour" },
+  { id: "pulse",      label: "Pulse" },
+  { id: "coreFirst",  label: "Core First" },
+  { id: "trophicFlip",label: "Trophic Flip" },
+];
+let driftMode = DRIFT_MODES[0];
+let midWorld = null;
+let driftVortexSign = 1;
+let lastMutOp = -1;
+
 function beginSuccession() {
   C.order = [0, 1, 2, 3, 4, 5].sort((a, b) => T.Dk[a] - T.Dk[b]);
   C.amp = [0.15, 0.5, 0.95][(Math.random() * 3) | 0];
   C.quench = Math.random() < 0.35;
   C.lock = 20000;
+  // Pick a fresh drift mode (no consecutive repeat)
+  let nextIdx = (Math.random() * DRIFT_MODES.length) | 0;
+  if (DRIFT_MODES[nextIdx].id === driftMode.id) nextIdx = (nextIdx + 1) % DRIFT_MODES.length;
+  driftMode = DRIFT_MODES[nextIdx];
+  driftVortexSign = Math.random() < 0.5 ? 1 : -1;
+  if (driftMode.id === "detour") {
+    let mIdx = (Math.random() * WORLDS.length) | 0;
+    if (srcWorld && mIdx === srcWorld.idx) mIdx = (mIdx + 1) % WORLDS.length;
+    if (dstWorld && mIdx === dstWorld.idx) mIdx = (mIdx + 1) % WORLDS.length;
+    midWorld = makeWorldState(WORLDS[mIdx], mIdx, 0.08);
+  } else {
+    midWorld = null;
+  }
 }
 
 function compose() {
@@ -827,8 +887,13 @@ function pickNextTarget(avoidIdx) {
     if (avoidPal >= 0 && paletteFor(WORLDS[idx]) === avoidPal) idx = (idx + 1) % WORLDS.length;
   }
   recentWorlds.push(idx);
-  if (recentWorlds.length > 3) recentWorlds.shift();
-  return makeWorldState(WORLDS[idx], idx, 0.13);
+  if (recentWorlds.length > 4) recentWorlds.shift();
+  const baseTarget = makeWorldState(WORLDS[idx], idx, 0.13);
+  // 30% of autonomous drifts target an evolutionary mutant/hybrid instead of a pure preset
+  if (Math.random() < 0.30) {
+    return buildMutantState(baseTarget, false);
+  }
+  return baseTarget;
 }
 
 let srcWorld = null;
@@ -903,27 +968,147 @@ function startFrom(state, holdMs) {
   setStatus(srcWorld.name);
 }
 
-function nudgeMutation() {
-  const m = mutateCopy(base, 0.24);
-  const chi = new Float32Array(K);
-  const mass = new Float32Array(K), fricOff = new Float32Array(K);
-  const reach = new Float32Array(K), betaOff = new Float32Array(K);
-  for (let k = 0; k < K; k++) {
-    chi[k] = clamp(chiVec[k] + (Math.random() * 2 - 1) * 0.12, -0.25, 0.25);
-    mass[k] = clamp(massK[k] + (Math.random() * 2 - 1) * 0.28, 0.55, 1.8);
-    fricOff[k] = clamp(fricOffK[k] + (Math.random() * 2 - 1) * 0.02, -0.045, 0.04);
-    reach[k] = clamp(reachK[k] + (Math.random() * 2 - 1) * 0.12, 0.70, 1.0);
-    betaOff[k] = clamp(betaOffK[k] + (Math.random() * 2 - 1) * 0.03, -0.075, 0.075);
+const MUTATION_OPS = [
+  "Point Drift",
+  "Trophic Flip",
+  "Species Swap",
+  "Chiral Spin",
+  "Hybrid Cross",
+  "Symbiosis",
+  "Quorum Bloom",
+  "Crystallize",
+];
+
+function buildMutantState(fromState, forcedOpIdx) {
+  const m = cloneMatrix(fromState.matrix);
+  const chi = Float32Array.from(fromState.chi);
+  const mass = fromState.mass ? Float32Array.from(fromState.mass) : Float32Array.from(massK);
+  const fricOff = fromState.fricOff ? Float32Array.from(fromState.fricOff) : Float32Array.from(fricOffK);
+  const reach = fromState.reach ? Float32Array.from(fromState.reach) : Float32Array.from(reachK);
+  const betaOff = fromState.betaOff ? Float32Array.from(fromState.betaOff) : Float32Array.from(betaOffK);
+  let lambda = fromState.lambda || 0;
+  let spring = fromState.spring || 0;
+  let align = fromState.align || 0;
+  let phase = fromState.phase ? [fromState.phase[0], fromState.phase[1], fromState.phase[2]] : [0, 0, 0];
+  let quorum = fromState.quorum || 0;
+
+  let opIdx = typeof forcedOpIdx === "number" ? forcedOpIdx : ((Math.random() * MUTATION_OPS.length) | 0);
+  if (typeof forcedOpIdx !== "number" && opIdx === lastMutOp) opIdx = (opIdx + 1) % MUTATION_OPS.length;
+  lastMutOp = opIdx;
+  const opName = MUTATION_OPS[opIdx];
+
+  if (opIdx === 0) {
+    // Point Drift: broad matrix + trait perturbation
+    for (let i = 0; i < K; i++) {
+      for (let j = 0; j < K; j++) {
+        if (Math.random() < 0.45) m[i][j] = clamp(m[i][j] + (Math.random() * 2 - 1) * 0.28, -1, 1);
+      }
+      chi[i] = clamp(chi[i] + (Math.random() * 2 - 1) * 0.12, -0.25, 0.25);
+      mass[i] = clamp(mass[i] + (Math.random() * 2 - 1) * 0.28, 0.55, 1.8);
+      fricOff[i] = clamp(fricOff[i] + (Math.random() * 2 - 1) * 0.022, -0.045, 0.04);
+      reach[i] = clamp(reach[i] + (Math.random() * 2 - 1) * 0.12, 0.70, 1.0);
+      betaOff[i] = clamp(betaOff[i] + (Math.random() * 2 - 1) * 0.03, -0.075, 0.075);
+    }
+    spring = clamp(spring + (Math.random() * 2 - 1) * 0.25, 0, 0.85);
+    align = clamp(align + (Math.random() * 2 - 1) * 0.08, 0, 0.28);
+    quorum = clamp(quorum + (Math.random() * 2 - 1) * 0.25, 0, 0.8);
+  } else if (opIdx === 1) {
+    // Trophic Flip: invert predator-prey asymmetry (M_ij <-> M_ji)
+    const orig = cloneMatrix(m);
+    for (let i = 0; i < K; i++) {
+      for (let j = 0; j < K; j++) {
+        m[i][j] = clamp(orig[j][i] + (Math.random() * 2 - 1) * 0.08, -1, 1);
+      }
+      chi[i] = -chi[i];
+    }
+  } else if (opIdx === 2) {
+    // Species Swap: permute 2-3 species' matrix rows/cols and physical traits
+    const perm = [0, 1, 2, 3, 4, 5];
+    for (let s = 0; s < 3; s++) {
+      const a = (Math.random() * K) | 0, b = (a + 1 + ((Math.random() * (K - 1)) | 0)) % K;
+      const tmp = perm[a]; perm[a] = perm[b]; perm[b] = tmp;
+    }
+    const orig = cloneMatrix(m);
+    const oChi = Float32Array.from(chi), oMass = Float32Array.from(mass);
+    const oFric = Float32Array.from(fricOff), oReach = Float32Array.from(reach), oBeta = Float32Array.from(betaOff);
+    for (let i = 0; i < K; i++) {
+      const pi = perm[i];
+      for (let j = 0; j < K; j++) m[i][j] = clamp(orig[pi][perm[j]] + (Math.random() * 2 - 1) * 0.06, -1, 1);
+      chi[i] = oChi[pi]; mass[i] = oMass[pi]; fricOff[i] = oFric[pi]; reach[i] = oReach[pi]; betaOff[i] = oBeta[pi];
+    }
+  } else if (opIdx === 3) {
+    // Chiral Spin: inject strong vortex chirality (co-rotating or counter-rotating)
+    const alt = Math.random() < 0.5;
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    for (let k = 0; k < K; k++) {
+      const sgn = alt ? (k % 2 === 0 ? dir : -dir) : dir;
+      chi[k] = clamp(sgn * (0.14 + Math.random() * 0.10), -0.25, 0.25);
+    }
+    align = clamp(Math.max(align, 0.10) + Math.random() * 0.12, 0, 0.26);
+  } else if (opIdx === 4) {
+    // Hybrid Cross: genetic crossover of 3 species from another world in WORLDS
+    const donor = WORLDS[(Math.random() * WORLDS.length) | 0];
+    const dTr = seededTraits(donor.name);
+    const cut = 2 + ((Math.random() * 3) | 0);
+    for (let i = cut; i < K; i++) {
+      for (let j = 0; j < K; j++) m[i][j] = donor.matrix[i][j];
+      if (donor.chi) chi[i] = donor.chi[i];
+      mass[i] = dTr.mass[i]; fricOff[i] = dTr.fricOff[i];
+      reach[i] = dTr.reach[i]; betaOff[i] = dTr.betaOff[i];
+    }
+    spring = 0.5 * (spring + (donor.spring || 0));
+    align = 0.5 * (align + (donor.align || 0));
+    quorum = 0.5 * (quorum + (donor.quorum || 0));
+    lambda = 0.5 * (lambda + (donor.lambda || 0));
+  } else if (opIdx === 5) {
+    // Symbiosis: strengthen cyclic chains i -> (i+1)%6 + elastic springs
+    for (let i = 0; i < K; i++) {
+      const nxt = (i + 1) % K, prv = (i + K - 1) % K;
+      m[i][i] = clamp(Math.max(m[i][i], 0.55) + 0.15, -1, 1);
+      m[i][nxt] = clamp(0.55 + Math.random() * 0.35, -1, 1);
+      m[i][prv] = clamp(-0.25 - Math.random() * 0.35, -1, 1);
+    }
+    spring = clamp(0.48 + Math.random() * 0.30, 0, 0.85);
+    lambda = Math.random() < 0.35 ? 0.022 : 0;
+  } else if (opIdx === 6) {
+    // Quorum Bloom: breathing cellular colonies with sharp mass/reach contrast
+    for (let k = 0; k < K; k++) {
+      m[k][k] = clamp(0.58 + Math.random() * 0.32, -1, 1);
+      mass[k] = k % 2 === 0 ? (1.35 + Math.random() * 0.40) : (0.58 + Math.random() * 0.25);
+      reach[k] = k % 2 === 0 ? (0.72 + Math.random() * 0.12) : (0.90 + Math.random() * 0.10);
+    }
+    quorum = clamp(0.52 + Math.random() * 0.26, 0, 0.8);
+    if (Math.random() < 0.4) phase = [0.30, 0.08, 0.95];
+  } else {
+    // Crystallize: prune weak links and sharpen surviving structure
+    for (let i = 0; i < K; i++) {
+      for (let j = 0; j < K; j++) {
+        const v = m[i][j];
+        m[i][j] = Math.abs(v) < 0.34 ? 0 : clamp(v * 1.32, -1, 1);
+      }
+      betaOff[i] = clamp(betaOff[i] + (Math.random() * 2 - 1) * 0.04, -0.075, 0.075);
+    }
+    align = clamp(align * 0.5, 0, 0.28);
   }
-  srcWorld = {
-    idx: -1, name: "Mutant", matrix: m, chi,
-    lambda: convLambda,
-    spring: clamp(springG + (Math.random() * 2 - 1) * 0.25, 0, 0.85),
-    align: clamp(alignG + (Math.random() * 2 - 1) * 0.08, 0, 0.28),
-    phase: [PJ, PK, PA],
-    quorum: clamp(quorumG + (Math.random() * 2 - 1) * 0.25, 0, 0.8),
+
+  return {
+    idx: -1,
+    name: opName,
+    mutOp: opName,
+    matrix: m,
+    chi, lambda, spring, align, phase, quorum,
     mass, fricOff, reach, betaOff,
   };
+}
+
+function nudgeMutation() {
+  const curState = {
+    idx: -1, name: "Current", matrix: base, chi: chiVec,
+    lambda: convLambda, spring: springG, align: alignG,
+    phase: [PJ, PK, PA], quorum: quorumG,
+    mass: massK, fricOff: fricOffK, reach: reachK, betaOff: betaOffK,
+  };
+  srcWorld = buildMutantState(curState);
   applyWorldScalars(srcWorld);
   dstWorld = pickNextTarget(dstWorld ? dstWorld.idx : -1);
   srcPal = dstPal;
@@ -933,8 +1118,8 @@ function nudgeMutation() {
   holdRemaining = 2500;
   beginSuccession();
   setProgress(0);
-  setStatus(`Mutant → ${dstWorld.name}`);
-  toast("Mutated");
+  setStatus(`${srcWorld.name} → ${dstWorld.name}`);
+  toast(`Mutated · ${srcWorld.name}`);
 }
 
 function stepDrift(dtMs) {
@@ -966,15 +1151,64 @@ function stepDrift(dtMs) {
 
   const a = srcWorld.matrix;
   const b = dstWorld.matrix;
-  for (let r = 0; r < K; r++) {
-    const i = C.order[r];
-    const u = clamp((driftT - r * 0.09) / 0.55, 0, 1);
-    const e = u * u * (3 - 2 * u);
-    for (let j = 0; j < K; j++) base[i][j] = a[i][j] + (b[i][j] - a[i][j]) * e;
+  const modeId = driftMode.id;
+  const sRaw = 0.5 - 0.5 * Math.cos(Math.PI * driftT);
+  const arch = Math.sin(Math.PI * driftT);
+  const arch2 = arch * arch;
+  const s = modeId === "pulse"
+    ? clamp(sRaw + 0.09 * Math.sin(6 * Math.PI * driftT) * arch, 0, 1)
+    : sRaw;
+
+  if (modeId === "detour" && midWorld) {
+    const mm = midWorld.matrix;
+    const wA = (1 - s) * (1 - s), wM = 2 * s * (1 - s), wB = s * s;
+    for (let i = 0; i < K; i++) {
+      for (let j = 0; j < K; j++) base[i][j] = clamp(wA * a[i][j] + wM * mm[i][j] + wB * b[i][j], -1, 1);
+    }
+  } else if (modeId === "coreFirst") {
+    const eDiag = smoothstep(clamp(driftT / 0.55, 0, 1));
+    const eOff  = smoothstep(clamp((driftT - 0.35) / 0.65, 0, 1));
+    for (let i = 0; i < K; i++) {
+      for (let j = 0; j < K; j++) {
+        const e = i === j ? eDiag : eOff;
+        base[i][j] = a[i][j] + (b[i][j] - a[i][j]) * e;
+      }
+    }
+  } else if (modeId === "symmetry") {
+    for (let i = 0; i < K; i++) {
+      for (let j = 0; j < K; j++) {
+        const mIJ = a[i][j] + (b[i][j] - a[i][j]) * s;
+        const mJI = a[j][i] + (b[j][i] - a[j][i]) * s;
+        const sym = 0.5 * (mIJ + mJI);
+        base[i][j] = clamp(mIJ + (sym - mIJ) * (0.85 * arch), -1, 1);
+      }
+    }
+  } else if (modeId === "trophicFlip") {
+    for (let i = 0; i < K; i++) {
+      for (let j = 0; j < K; j++) {
+        const mIJ = a[i][j] + (b[i][j] - a[i][j]) * s;
+        const mJI = a[j][i] + (b[j][i] - a[j][i]) * s;
+        const S = 0.5 * (mIJ + mJI), A = 0.5 * (mIJ - mJI);
+        const flipA = A * Math.cos(Math.PI * arch);
+        base[i][j] = clamp(S + flipA, -1, 1);
+      }
+    }
+  } else {
+    // succession / vortex / pulse
+    for (let r = 0; r < K; r++) {
+      const i = C.order[r];
+      const u = clamp((driftT - r * 0.09) / 0.55, 0, 1);
+      const e = u * u * (3 - 2 * u);
+      for (let j = 0; j < K; j++) base[i][j] = a[i][j] + (b[i][j] - a[i][j]) * e;
+    }
   }
-  const s = 0.5 - 0.5 * Math.cos(Math.PI * driftT);
+
   for (let k = 0; k < K; k++) {
-    chiVec[k] = srcWorld.chi[k] * (1 - s) + dstWorld.chi[k] * s;
+    let ck = srcWorld.chi[k] * (1 - s) + dstWorld.chi[k] * s;
+    if (modeId === "vortex") {
+      ck = clamp(ck + driftVortexSign * (k % 2 === 0 ? 1 : -1) * 0.20 * arch2, -0.25, 0.25);
+    }
+    chiVec[k] = ck;
     if (srcWorld.mass && dstWorld.mass) {
       massK[k] = srcWorld.mass[k] * (1 - s) + dstWorld.mass[k] * s;
       fricOffK[k] = srcWorld.fricOff[k] * (1 - s) + dstWorld.fricOff[k] * s;
@@ -985,17 +1219,18 @@ function stepDrift(dtMs) {
   syncDerivedSpecies();
   convLambda = srcWorld.lambda * (1 - s) + dstWorld.lambda * s;
   springG = srcWorld.spring * (1 - s) + dstWorld.spring * s;
-  alignG = srcWorld.align * (1 - s) + dstWorld.align * s;
+  alignG = clamp(srcWorld.align * (1 - s) + dstWorld.align * s + (modeId === "vortex" ? 0.10 * arch2 : 0), 0, 0.30);
   PJ = srcWorld.phase[0] * (1 - s) + dstWorld.phase[0] * s;
   PK = srcWorld.phase[1] * (1 - s) + dstWorld.phase[1] * s;
   PA = srcWorld.phase[2] * (1 - s) + dstWorld.phase[2] * s;
-  quorumG = srcWorld.quorum * (1 - s) + dstWorld.quorum * s;
-  C.storm = C.amp * (C.quench ? 2.2 * Math.min(1, 6 * driftT) * Math.exp(-5 * driftT) : Math.sin(Math.PI * driftT) ** 2);
+  quorumG = clamp(srcWorld.quorum * (1 - s) + dstWorld.quorum * s + (modeId === "pulse" ? 0.28 * arch : 0), 0, 0.85);
+  C.storm = C.amp * (C.quench ? 2.2 * Math.min(1, 6 * driftT) * Math.exp(-5 * driftT) : arch2);
 
   mixPalette(s);
   setProgress(driftT);
   if (driftT > 0.04 && driftT < 0.96) {
-    setStatus(`${srcWorld.name} → ${dstWorld.name}`);
+    const tag = driftMode.label ? ` · ${driftMode.label}` : "";
+    setStatus(`${srcWorld.name} → ${dstWorld.name}${tag}`);
   }
 }
 
@@ -1160,15 +1395,17 @@ function buildLUT() {
     const b = clamp(BETA + betaOffK[s], 0.16, 0.46);
     const inv1b = 1 / (1 - b);
     const off = s * LSTRIDE;
+    const raOff = off * 2;
     for (let k = 0; k < LUT_N; k++) {
       const q = Math.sqrt((k + 0.5) / LUT_N);
-      REP[off + k] = q < b ? (q / b - 1) / q : 0;
+      RA[raOff + k * 2] = q < b ? (q / b - 1) / q : 0;
       const h = q < b ? 0 : 1 - Math.abs(2 * q - 1 - b) * inv1b;
       HT[off + k] = h;
-      ATT[off + k] = h / q;
+      RA[raOff + k * 2 + 1] = h / q;
       PHW[off + k] = 1 - q;
     }
-    REP[off + LUT_N] = 0; ATT[off + LUT_N] = 0; HT[off + LUT_N] = 0; PHW[off + LUT_N] = 0;
+    RA[raOff + LUT_N * 2] = 0; RA[raOff + LUT_N * 2 + 1] = 0;
+    HT[off + LUT_N] = 0; PHW[off + LUT_N] = 0;
     const rk = R_MAX * reachK[s];
     lutSK[s] = LUT_N / (rk * rk);
     invRK[s] = 1 / rk;
@@ -1215,8 +1452,8 @@ function makeKernel(m) {
   const P = m & 1, A = m & 2, Q = m & 4, V = m & 8, S = m & 16;
   const src = `
   const {XY,kind,vx,vy,cth,sth,aiA2,CHIP,QG,FX,FY,CN,CC,RL,SW,SVX,SVY,PSa,PWa,oStart,oCount,
-         REP,ATT,PHW,HT,MF,SEL,TGT,lutSK,spCand,spCandD2,spDeg,spNb0,spNb1,lineData} = ctx;
-  const gG=ctx.G, LN=ctx.LN, LS=ctx.LS, convR2=ctx.convR2, alR2=ctx.alR2, invAlR2=1/alR2;
+         RA,PHW,HT,MF,SEL,TGT,lutSK,spCand,spCandD2,spDeg,spNb0,spNb1,lineData} = ctx;
+  const gG=ctx.G, R2=ctx.R2, LN=ctx.LN, LS=ctx.LS, convR2=ctx.convR2, alR2=ctx.alR2, invAlR2=1/alR2;
   const lineLo=ctx.lineLo, lineHi=ctx.lineHi, ca=ctx.ca, sa=ctx.sa, PJ=ctx.PJ, spMinD2=ctx.spMinD2, spMaxD2=ctx.spMaxD2;
   const CAP=ctx.CAP, frame=ctx.frame, MAXL=ctx.MAXL;
   let lineCount=0;
@@ -1242,12 +1479,13 @@ function makeKernel(m) {
         for (let j=(n===0?i+1:js)+off; j<je; j+=st) {
           const rx=XY[2*j]-xs, ry=XY[2*j+1]-ys;
           const d2=rx*rx+ry*ry;
+          if (d2>=R2) continue;
           const kj=kind[j];
           let li=(d2*lutSi)|0; li = li < LN ? li : LN;
           let lj=(d2*lutSK[kj])|0; lj = lj < LN ? lj : LN;
           const ii=offI+li, jj=kj*LS+lj;
-          const repI=REP[ii], attI=ATT[ii];
-          const repJ=REP[jj], attJ=ATT[jj];
+          const repI=RA[ii*2], attI=RA[ii*2+1];
+          const repJ=RA[jj*2], attJ=RA[jj*2+1];
           let aij=MF[ki6+kj], aji=MF[kj*6+ki];
           ${Q ? "if (kj===ki){aij*=qgI;aji*=QG[j];}" : ""}
           ${P ? `{const cj=cth[j], sj=sth[j];
@@ -1346,7 +1584,7 @@ function step() {
   kctx.CN = CN; kctx.CC = CC; kctx.RL = RL;
   kctx.SW = SW; kctx.SVX = SVX; kctx.SVY = SVY; kctx.PSa = PSa; kctx.PWa = PWa;
   kctx.oStart = oStart; kctx.oCount = oCount;
-  kctx.REP = REP; kctx.ATT = ATT; kctx.PHW = PHW; kctx.HT = HT;
+  kctx.RA = RA; kctx.PHW = PHW; kctx.HT = HT; kctx.R2 = R_MAX * R_MAX;
   kctx.MF = MF; kctx.SEL = SEL; kctx.TGT = TGT; kctx.lutSK = lutSK;
   kctx.spCand = spCand; kctx.spCandD2 = spCandD2; kctx.spDeg = spDeg; kctx.spNb0 = spNb0; kctx.spNb1 = spNb1;
   kctx.lineData = lineData;
