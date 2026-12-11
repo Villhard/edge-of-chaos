@@ -3,227 +3,73 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Edge of Chaos - Particle Life Terrarium</title>
-<meta name="description" content="Interactive 2D Particle Life terrarium featuring 6 self-organizing universes discovered automatically at the edge of chaos.">
-<meta property="og:title" content="Edge of Chaos - Particle Life Terrarium">
-<meta property="og:description" content="Six artificial ecosystems that emerged spontaneously from 36 numbers and Newton's laws with friction.">
+<title>Edge of Chaos</title>
+<meta name="description" content="Autonomous 2D Particle Life terrarium drifting endlessly across evolved universes at the edge of chaos.">
+<meta property="og:title" content="Edge of Chaos">
+<meta property="og:description" content="An autonomous artificial life terrarium endlessly mutating and drifting through discovered 6x6 physics.">
 <meta property="og:image" content="https://villhard.github.io/edge-of-chaos/atlas.png">
 <style>
-  :root {
-    --bg: #06080d;
-    --panel: rgba(10, 14, 24, 0.78);
-    --border: rgba(148, 174, 220, 0.14);
-    --text: #dce6f5;
-    --muted: #7f91ad;
-    --accent: #38e0c7;
-  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 100%; height: 100%; overflow: hidden;
-    background: var(--bg); color: var(--text);
+    background: #05070c;
+    color: rgba(215, 228, 248, 0.72);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
     user-select: none;
+    -webkit-font-smoothing: antialiased;
   }
   canvas {
     display: block; width: 100%; height: 100%;
     cursor: crosshair;
   }
-  .hud {
-    position: fixed; top: 16px; right: 16px; width: 300px;
-    background: var(--panel);
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 14px 16px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
-    transition: transform 0.22s ease, opacity 0.22s ease;
-    max-height: calc(100vh - 32px);
-    overflow-y: auto;
-  }
-  .hud.collapsed {
-    transform: translateX(calc(100% + 24px));
-    opacity: 0; pointer-events: none;
-  }
-  .toggle-btn {
-    position: fixed; top: 16px; right: 16px; z-index: 10;
-    background: var(--panel); color: var(--text);
-    border: 1px solid var(--border); border-radius: 10px;
-    padding: 7px 11px; font-size: 12px; letter-spacing: 0.04em;
-    cursor: pointer; backdrop-filter: blur(12px);
-    display: none;
-  }
-  .toggle-btn.visible { display: block; }
-  .header {
+  .bar {
+    position: fixed; left: 0; right: 0; bottom: 0;
     display: flex; justify-content: space-between; align-items: center;
-    margin-bottom: 10px;
+    padding: 16px 20px;
+    pointer-events: none;
+    opacity: 0.36;
+    transition: opacity 0.35s ease;
   }
-  .title {
-    font-size: 13px; font-weight: 600; letter-spacing: 0.06em;
-    text-transform: uppercase; color: #f0f5ff;
+  body:hover .bar, .bar:hover { opacity: 0.85; }
+  .label {
+    font-size: 11.5px; letter-spacing: 0.05em;
+    color: rgba(190, 208, 235, 0.78);
+    font-variant-numeric: tabular-nums;
   }
-  .icon-btn {
-    background: transparent; border: none; color: var(--muted);
-    cursor: pointer; font-size: 15px; padding: 2px 6px; border-radius: 6px;
+  .controls {
+    display: flex; gap: 16px; pointer-events: auto;
   }
-  .icon-btn:hover { color: var(--text); background: rgba(255,255,255,0.06); }
-  .preset-grid {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
-    margin-bottom: 10px;
-  }
-  .preset-btn {
-    background: rgba(255, 255, 255, 0.035);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    color: var(--text);
-    padding: 7px 8px;
-    text-align: left;
+  .ctrl {
+    background: none; border: none; padding: 2px 0;
+    color: rgba(190, 208, 235, 0.72);
+    font-size: 11.5px; letter-spacing: 0.05em;
     cursor: pointer;
-    transition: border-color 0.15s, background 0.15s;
+    transition: color 0.18s ease;
   }
-  .preset-btn:hover { background: rgba(255, 255, 255, 0.07); }
-  .preset-btn.active {
-    border-color: var(--accent);
-    background: rgba(56, 224, 199, 0.1);
-  }
-  .preset-name { display: block; font-size: 12px; font-weight: 600; }
-  .preset-tag { display: block; font-size: 10px; color: var(--muted); margin-top: 2px; }
-  .note {
-    font-size: 11.5px; line-height: 1.45; color: #9fb0ca;
-    margin-bottom: 12px; min-height: 34px;
-  }
-  .section-label {
-    font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;
-    color: var(--muted); margin-bottom: 6px;
-    display: flex; justify-content: space-between;
-  }
-  .matrix-wrap {
-    display: grid; grid-template-columns: 14px repeat(6, 1fr);
-    gap: 3px; align-items: center; margin-bottom: 12px;
-  }
-  .dot {
-    width: 9px; height: 9px; border-radius: 50%; margin: auto;
-  }
-  .cell {
-    height: 24px; border-radius: 4px;
-    border: 1px solid rgba(255,255,255,0.06);
-    cursor: pointer; font-size: 9px;
-    display: flex; align-items: center; justify-content: center;
-    color: rgba(255,255,255,0.85);
-    font-variant-numeric: tabular-nums;
-    transition: transform 0.08s;
-  }
-  .cell:hover { transform: scale(1.08); border-color: rgba(255,255,255,0.35); }
-  .actions {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
-    margin-bottom: 12px;
-  }
-  .actions.alt {
-    grid-template-columns: repeat(3, 1fr);
-    margin-top: -6px;
-  }
-  .btn {
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid var(--border); border-radius: 7px;
-    color: var(--text); font-size: 11px; padding: 6px 4px;
-    cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s;
-  }
-  .btn:hover { background: rgba(255, 255, 255, 0.11); }
-  .btn.active {
-    border-color: var(--accent);
-    color: var(--accent);
-    background: rgba(56, 224, 199, 0.12);
-  }
-  .slider-row {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 10px; margin-bottom: 7px; font-size: 11px; color: var(--muted);
-  }
-  .slider-row input { flex: 1; accent-color: var(--accent); }
-  .slider-val { width: 34px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
-  .hint {
-    font-size: 10.5px; color: var(--muted); margin-top: 8px;
-    border-top: 1px solid var(--border); padding-top: 8px;
-    line-height: 1.4;
-  }
-  .badge {
-    position: fixed; bottom: 14px; left: 16px;
-    display: flex; align-items: center; gap: 9px;
-    font-size: 11px; color: rgba(160, 180, 210, 0.55);
-    letter-spacing: 0.04em; pointer-events: none;
-    font-variant-numeric: tabular-nums;
-  }
-  .badge canvas { width: 70px; height: 18px; opacity: 0.8; }
+  .ctrl:hover { color: #ffffff; }
   .toast {
-    position: fixed; bottom: 26px; left: 50%;
-    transform: translate(-50%, 8px);
-    background: rgba(10, 14, 24, 0.92);
+    position: fixed; bottom: 48px; left: 50%;
+    transform: translate(-50%, 6px);
+    padding: 5px 12px; border-radius: 999px;
+    background: rgba(10, 15, 26, 0.82);
     border: 1px solid rgba(56, 224, 199, 0.35);
-    color: #d8fff8;
-    font-size: 12px; letter-spacing: 0.02em;
-    padding: 8px 14px; border-radius: 999px;
+    color: #e6f3ff; font-size: 11.5px; letter-spacing: 0.03em;
     opacity: 0; pointer-events: none;
-    transition: opacity 0.25s ease, transform 0.25s ease;
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-    z-index: 20;
+    transition: opacity 0.2s ease, transform 0.2s ease;
   }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
 </style>
 </head>
 <body>
 <canvas id="canvas"></canvas>
-<button class="toggle-btn" id="openHud">Controls</button>
-<div class="badge" id="stats"><span id="statText">1400 particles</span><canvas id="spark"></canvas></div>
 <div class="toast" id="toast"></div>
-
-<div class="hud" id="hud">
-  <div class="header">
-    <span class="title">Edge of Chaos</span>
-    <div style="display:flex;gap:4px;align-items:center;">
-      <button class="icon-btn" id="btnSnap" title="Download a PNG snapshot" style="font-size:11px;letter-spacing:0.04em;">PNG</button>
-      <button class="icon-btn" id="closeHud" title="Hide panel (H)">×</button>
-    </div>
-  </div>
-
-  <div class="preset-grid" id="presets"></div>
-  <div class="note" id="presetNote"></div>
-
-  <div class="section-label">
-    <span>Interaction Matrix</span>
-    <span>click: cycle</span>
-  </div>
-  <div class="matrix-wrap" id="matrix"></div>
-
-  <div class="actions">
-    <button class="btn" id="btnMutate" title="Mutate matrix (M)">Mutate</button>
-    <button class="btn" id="btnBreed" title="Crossbreed with another preset (B)">Breed</button>
-    <button class="btn" id="btnDrift" title="Continuously morph physics across presets (D)">Drift</button>
-    <button class="btn" id="btnRandom" title="Generate a random universe">Random</button>
-  </div>
-  <div class="actions">
-    <button class="btn" id="btnReset" title="Respawn particles (R)">Respawn</button>
-    <button class="btn" id="btnPause" title="Pause / resume (Space)">Pause</button>
-    <button class="btn" id="btnSound" title="Toggle ambient sonification (S)">Sound</button>
-    <button class="btn" id="btnShare" title="Copy a shareable link to this universe">Share</button>
-  </div>
-
-  <div class="slider-row">
-    <span>Trails</span>
-    <input type="range" id="slTrail" min="0.04" max="0.45" step="0.01" value="0.16">
-    <span class="slider-val" id="valTrail">0.16</span>
-  </div>
-  <div class="slider-row">
-    <span>Friction</span>
-    <input type="range" id="slFric" min="0.70" max="0.94" step="0.01" value="0.84">
-    <span class="slider-val" id="valFric">0.84</span>
-  </div>
-  <div class="slider-row">
-    <span>Force</span>
-    <input type="range" id="slForce" min="0.30" max="1.60" step="0.05" value="0.85">
-    <span class="slider-val" id="valForce">0.85</span>
-  </div>
-
-  <div class="hint">
-    Drag to attract · Shift or right-drag to repel.<br>
-    Space pause · M mutate · B breed · D drift · R respawn · S sound · H hide · 1–9 presets
+<div class="bar">
+  <div class="label" id="status">Edge of Chaos</div>
+  <div class="controls">
+    <button class="ctrl" id="btnPause">Pause</button>
+    <button class="ctrl" id="btnMutate">Mutate</button>
+    <button class="ctrl" id="btnShare">Share</button>
+    <button class="ctrl" id="btnSnap">PNG</button>
   </div>
 </div>
 
@@ -238,59 +84,41 @@ const COLORS = [
 ];
 
 // PRESETS_START
-const PRESETS = [
+const WORLDS = [
   {
     name: "Diatoma Cosmica",
-    tag: "seed 147 · shells & probes",
-    note: "Crystalline multi-layered diatoms alongside paired 3-stage rockets gliding across empty space.",
     matrix: [[0.340,0.000,-0.874,0.571,-0.292,0.000],[0.350,0.658,0.928,-0.482,-0.409,-0.866],[-0.074,-0.987,0.889,-0.694,0.000,-0.502],[0.414,-0.748,0.815,0.631,0.210,0.000],[0.000,0.000,-0.835,0.000,0.809,0.000],[0.570,0.306,-0.536,-0.564,0.000,0.796]]
   },
   {
     name: "Trilobita Glider",
-    tag: "seed 23 · 3-segment ships",
-    note: "Cohesive multi-species gliders (coral-cyan-violet) cruising past armored comet cells.",
     matrix: [[0.547,0.221,-0.419,0.000,0.000,-0.418],[0.000,0.694,0.646,0.392,0.000,0.000],[-0.358,-0.915,0.861,-0.811,-0.386,-0.648],[0.000,0.044,0.392,0.515,0.871,-0.390],[0.561,-0.593,0.000,-0.838,0.515,-0.680],[-0.874,-0.851,-0.593,-0.547,0.825,0.349]]
   },
   {
     name: "Ciliata Violacea",
-    tag: "seed 150 · ciliated cells",
-    note: "Violet spherical eukaryotes fringed with green cilia orbiting unstable glowing cores.",
     matrix: [[0.000,0.569,0.000,-0.558,-0.958,0.000],[0.000,0.752,0.793,-0.738,0.972,0.000],[0.000,0.950,-0.892,-0.548,0.000,0.862],[0.659,-0.854,0.000,0.887,0.000,0.000],[0.352,0.888,-0.732,0.534,-0.605,0.662],[-0.879,0.000,0.000,-0.707,-0.730,0.636]]
   },
   {
     name: "Medusa Abyssalis",
-    tag: "seed 48 · deep-sea reef",
-    note: "Chiral predator-prey ring producing tentacled jellyfish, siphonophores, and darting shoals.",
     matrix: [[0.776,0.972,0.322,-0.116,0.184,-0.302],[-0.877,0.326,0.636,0.074,-0.069,-0.136],[-0.547,-0.626,0.339,0.559,0.519,0.395],[-0.226,0.068,-0.512,0.599,0.719,0.322],[0.375,0.178,0.314,-0.787,0.648,0.901],[0.813,-0.503,0.052,-0.494,-0.806,0.553]]
   },
   {
     name: "Serpens Aleatoria",
-    tag: "seed 61 · pure random",
-    note: "Born from an unconstrained uniform random matrix: a single two-tone leviathan carving through plankton.",
     matrix: [[-0.774,-0.119,-0.639,-0.699,-0.928,0.880],[-0.401,-0.945,0.420,0.868,-0.664,0.135],[0.475,-0.429,0.705,-0.524,0.653,-0.714],[-0.954,-0.773,0.908,-0.538,0.350,-0.421],[-0.411,-0.841,-0.925,0.866,0.870,0.601],[0.666,0.717,0.473,-0.476,0.272,0.932]]
   },
   {
     name: "Vermis Striata",
-    tag: "seed 122 · banded worms",
-    note: "Sparse strong rules generating segmented striped caterpillars and curved violet comets.",
     matrix: [[-0.835,0.000,-0.917,-0.658,0.975,0.000],[0.355,-0.619,0.000,0.000,0.000,-0.772],[0.000,0.000,-0.540,0.000,0.703,0.000],[0.987,0.000,0.381,0.777,0.886,0.000],[-0.738,0.000,0.884,-0.682,0.000,0.000],[0.762,0.571,0.000,-0.376,0.000,0.961]]
   },
   {
     name: "Corallium Micra",
-    tag: "evolved · slow reef",
-    note: "MAP-Elites slow niche: dense meadow of shimmering cyan coral polyps and amber micro-colonies.",
     matrix: [[-0.860,-0.921,0.000,0.000,-0.843,0.000],[0.000,0.000,0.664,-0.797,0.073,0.984],[-0.912,0.000,-0.747,-0.886,-0.567,0.000],[0.000,0.000,0.445,-0.799,0.000,-0.767],[-0.863,-0.624,0.000,0.000,-0.568,-0.628],[0.000,0.000,0.425,0.818,-0.364,-0.383]]
   },
   {
     name: "Lotus Annulatus",
-    tag: "evolved · ringed bloom",
-    note: "MAP-Elites crystal niche: glowing green-gold worms in cyan force rings alongside drifting violet-coral lotus buds.",
     matrix: [[-0.624,-0.935,-0.395,-0.097,-0.579,0.536],[0.237,-0.334,0.554,0.218,-0.191,-0.856],[0.780,0.616,0.514,0.900,0.000,-0.365],[0.663,-0.765,0.367,-0.633,-0.551,0.633],[-0.559,0.061,0.531,0.522,0.612,0.883],[0.710,0.262,0.583,0.247,-0.538,-0.204]]
   },
   {
     name: "Mandibula Apex",
-    tag: "evolved · top score 1.29",
-    note: "Highest-scoring MAP-Elites organism: a giant armored predator with a golden core, pink mandibles, and cyan shell.",
     matrix: [[-0.021,-0.573,0.880,-0.849,0.000,-0.115],[0.601,0.457,-0.429,0.000,-0.793,-0.957],[0.000,-0.788,0.000,0.776,-0.118,-1.000],[0.000,-0.842,0.610,-0.919,0.501,0.110],[-0.119,0.104,0.349,-0.682,0.055,-0.600],[0.524,0.420,-0.517,-0.515,0.527,0.000]]
   }
 ];
@@ -306,24 +134,21 @@ function resize() {
   canvas.width = Math.floor(W * DPR);
   canvas.height = Math.floor(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = "#06080d";
+  ctx.fillStyle = "#05070c";
   ctx.fillRect(0, 0, W, H);
 }
 window.addEventListener("resize", resize);
 resize();
 
 const K = 6;
-const N = 1400;
+const N = 1500;
 const GRID = 10;
 const R_MAX = 0.10;
 const BETA = 0.30;
 const DT = 0.02;
-
-let friction = 0.84;
-let forceScale = 0.85;
-let trailAlpha = 0.16;
-let paused = false;
-let activePreset = 0;
+const FRICTION = 0.84;
+const FORCE_SCALE = 0.85;
+const TRAIL_ALPHA = 0.14;
 
 const px = new Float32Array(N);
 const py = new Float32Array(N);
@@ -332,15 +157,42 @@ const vy = new Float32Array(N);
 const kind = new Uint8Array(N);
 const head = new Int32Array(GRID * GRID);
 const next = new Int32Array(N);
-let matrix = Array.from({ length: K }, () => new Float32Array(K));
 
-// Telemetry
-const speciesEnergy = new Float64Array(K);
-const energySum = new Float64Array(K);
-const energyCount = new Int32Array(K);
-let meanEnergy = 0;
-const ENERGY_POINTS = 48;
-const energyHistory = [];
+const cloneMatrix = (m) => m.map((row) => Float32Array.from(row));
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+function mutateCopy(base, strength) {
+  const out = cloneMatrix(base);
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      if (Math.random() < 0.45) {
+        out[i][j] = clamp(out[i][j] + (Math.random() * 2 - 1) * strength, -1, 1);
+      }
+    }
+  }
+  return out;
+}
+
+function pickNextTarget(avoidIdx) {
+  let idx = Math.floor(Math.random() * WORLDS.length);
+  if (idx === avoidIdx) idx = (idx + 1 + Math.floor(Math.random() * (WORLDS.length - 1))) % WORLDS.length;
+  const w = WORLDS[idx];
+  // Blend slight random mutation into every destination so the terrarium never repeats identically
+  return { idx, name: w.name, matrix: mutateCopy(w.matrix, 0.14) };
+}
+
+let matrix = Array.from({ length: K }, () => new Float32Array(K));
+let srcWorld = null;
+let dstWorld = null;
+let driftT = 0;
+let driftDuration = 22000;
+let holdRemaining = 5000;
+let paused = false;
+let lastFrameT = performance.now();
+
+function setStatus(text) {
+  document.getElementById("status").textContent = text;
+}
 
 function respawn() {
   for (let i = 0; i < N; i++) {
@@ -350,127 +202,138 @@ function respawn() {
     vy[i] = 0;
     kind[i] = i % K;
   }
-  ctx.fillStyle = "#06080d";
+  ctx.fillStyle = "#05070c";
   ctx.fillRect(0, 0, W, H);
 }
 
-function loadPreset(idx) {
-  if (!PRESETS.length || idx < 0 || idx >= PRESETS.length) return;
-  if (typeof drifting !== "undefined" && drifting) setDrifting(false);
-  activePreset = idx;
-  const p = PRESETS[idx];
+function startFrom(name, m, idx, holdMs) {
+  srcWorld = { idx, name, matrix: cloneMatrix(m) };
+  for (let i = 0; i < K; i++) matrix[i].set(srcWorld.matrix[i]);
+  dstWorld = pickNextTarget(idx);
+  driftT = 0;
+  holdRemaining = holdMs;
+  setStatus(name);
+}
+
+function nudgeMutation() {
+  const m = mutateCopy(matrix, 0.24);
+  srcWorld = { idx: -1, name: "Mutant", matrix: m };
+  for (let i = 0; i < K; i++) matrix[i].set(m[i]);
+  dstWorld = pickNextTarget(dstWorld ? dstWorld.idx : -1);
+  driftT = 0;
+  holdRemaining = 2500;
+  setStatus(`Mutant → ${dstWorld.name}`);
+  toast("Mutated");
+}
+
+function stepDrift(now) {
+  const dtMs = Math.min(100, Math.max(0, now - lastFrameT));
+  lastFrameT = now;
+  if (holdRemaining > 0) {
+    holdRemaining -= dtMs;
+    return;
+  }
+  driftT += dtMs / driftDuration;
+  if (driftT >= 1) {
+    srcWorld = dstWorld;
+    dstWorld = pickNextTarget(srcWorld.idx);
+    driftT = 0;
+    holdRemaining = 6000;
+    driftDuration = 18000 + Math.random() * 10000;
+    setStatus(srcWorld.name);
+    return;
+  }
+  const s = 0.5 - 0.5 * Math.cos(Math.PI * driftT);
+  const a = srcWorld.matrix;
+  const b = dstWorld.matrix;
   for (let i = 0; i < K; i++) {
     for (let j = 0; j < K; j++) {
-      matrix[i][j] = p.matrix[i][j];
+      matrix[i][j] = a[i][j] * (1 - s) + b[i][j] * s;
     }
   }
-  document.getElementById("presetNote").textContent = p.note;
-  document.querySelectorAll(".preset-btn").forEach((el, i) => {
-    el.classList.toggle("active", i === idx);
-  });
-  renderMatrixUI();
-  respawn();
+  if (driftT > 0.04 && driftT < 0.96) {
+    setStatus(`${srcWorld.name} → ${dstWorld.name}`);
+  }
 }
 
-function mutateMatrix() {
+// Compact URL hash encoding for sharing a captured moment
+function encodeMatrix(m) {
+  const bytes = new Uint8Array(K * K);
   for (let i = 0; i < K; i++) {
     for (let j = 0; j < K; j++) {
-      let v = matrix[i][j] + (Math.random() * 2 - 1) * 0.22;
-      matrix[i][j] = Math.max(-1, Math.min(1, v));
+      bytes[i * K + j] = Math.round((clamp(m[i][j], -1, 1) + 1) * 127.5);
     }
   }
-  document.getElementById("presetNote").textContent = "Mutated variant - watch how existing structures adapt or dissolve.";
-  renderMatrixUI();
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function randomMatrix() {
-  for (let i = 0; i < K; i++) {
-    for (let j = 0; j < K; j++) {
-      matrix[i][j] = Math.random() < 0.25 ? 0 : (Math.random() * 2 - 1);
+function decodeMatrix(code) {
+  try {
+    let b64 = code.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const bin = atob(b64);
+    if (bin.length !== K * K) return null;
+    const m = Array.from({ length: K }, () => new Float32Array(K));
+    for (let i = 0; i < K; i++) {
+      for (let j = 0; j < K; j++) {
+        m[i][j] = (bin.charCodeAt(i * K + j) / 127.5) - 1;
+      }
     }
-  }
-  activePreset = -1;
-  document.querySelectorAll(".preset-btn").forEach(el => el.classList.remove("active"));
-  document.getElementById("presetNote").textContent = "Uncharted random universe.";
-  renderMatrixUI();
-  respawn();
-}
-
-function cellBg(v) {
-  if (v >= 0) {
-    const a = Math.min(1, v);
-    return `rgba(56, 224, 199, ${(0.1 + a * 0.65).toFixed(2)})`;
-  } else {
-    const a = Math.min(1, -v);
-    return `rgba(250, 82, 107, ${(0.1 + a * 0.65).toFixed(2)})`;
+    return m;
+  } catch (_) {
+    return null;
   }
 }
 
-function renderMatrixUI() {
-  const wrap = document.getElementById("matrix");
-  wrap.innerHTML = "";
-  const corner = document.createElement("div");
-  wrap.appendChild(corner);
-  for (let j = 0; j < K; j++) {
-    const d = document.createElement("div");
-    d.className = "dot";
-    d.style.background = COLORS[j];
-    wrap.appendChild(d);
-  }
-  for (let i = 0; i < K; i++) {
-    const d = document.createElement("div");
-    d.className = "dot";
-    d.style.background = COLORS[i];
-    wrap.appendChild(d);
-    for (let j = 0; j < K; j++) {
-      const c = document.createElement("div");
-      c.className = "cell";
-      const v = matrix[i][j];
-      c.style.background = cellBg(v);
-      c.textContent = v.toFixed(1);
-      c.title = `Species ${i+1} -> ${j+1}: ${v.toFixed(2)} (click to change)`;
-      c.addEventListener("click", () => {
-        const steps = [-0.9, -0.45, 0, 0.45, 0.9];
-        let best = 0;
-        for (let s = 0; s < steps.length; s++) {
-          if (Math.abs(steps[s] - matrix[i][j]) < Math.abs(steps[best] - matrix[i][j])) best = s;
-        }
-        matrix[i][j] = steps[(best + 1) % steps.length];
-        renderMatrixUI();
-      });
-      wrap.appendChild(c);
-    }
+let toastTimer = 0;
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 1600);
+}
+
+async function shareMoment() {
+  const hash = "#m=" + encodeMatrix(matrix);
+  try { history.replaceState(null, "", hash); } catch (_) { location.hash = hash; }
+  const url = location.href;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("Moment link copied");
+  } catch (_) {
+    toast("Link updated in URL");
   }
 }
 
-function buildPresetsUI() {
-  const wrap = document.getElementById("presets");
-  wrap.innerHTML = "";
-  PRESETS.forEach((p, idx) => {
-    const btn = document.createElement("button");
-    btn.className = "preset-btn";
-    btn.innerHTML = `<span class="preset-name">${p.name}</span><span class="preset-tag">${p.tag}</span>`;
-    btn.addEventListener("click", () => loadPreset(idx));
-    wrap.appendChild(btn);
-  });
+function snapshot() {
+  const a = document.createElement("a");
+  a.href = canvas.toDataURL("image/png");
+  a.download = "edge-of-chaos.png";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  toast("Saved PNG");
 }
 
-// Mouse interaction
-let pointer = { active: false, x: 0, y: 0, repel: false };
-canvas.addEventListener("pointerdown", e => {
+// Mouse gravity brush
+const pointer = { active: false, x: 0, y: 0, repel: false };
+canvas.addEventListener("pointerdown", (e) => {
   pointer.active = true;
   pointer.repel = e.button === 2 || e.shiftKey;
   pointer.x = e.clientX / W;
   pointer.y = e.clientY / H;
 });
-window.addEventListener("pointermove", e => {
+window.addEventListener("pointermove", (e) => {
   if (!pointer.active) return;
   pointer.x = e.clientX / W;
   pointer.y = e.clientY / H;
   pointer.repel = e.shiftKey || (e.buttons & 2) !== 0;
 });
 window.addEventListener("pointerup", () => { pointer.active = false; });
-canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
 function step() {
   head.fill(-1);
@@ -488,10 +351,7 @@ function step() {
   const invRMax = 1 / R_MAX;
   const invBeta = 1 / BETA;
   const invOneMinusBeta = 1 / (1 - BETA);
-  const fdt = forceScale * DT;
-
-  energySum.fill(0);
-  energyCount.fill(0);
+  const fdt = FORCE_SCALE * DT;
 
   for (let i = 0; i < N; i++) {
     const xi = px[i], yi = py[i];
@@ -550,23 +410,9 @@ function step() {
       }
     }
 
-    vx[i] = vx[i] * friction + fx * fdt;
-    vy[i] = vy[i] * friction + fy * fdt;
-
-    const sp = vx[i] * vx[i] + vy[i] * vy[i];
-    const kk = kind[i];
-    energySum[kk] += sp;
-    energyCount[kk]++;
+    vx[i] = vx[i] * FRICTION + fx * fdt;
+    vy[i] = vy[i] * FRICTION + fy * fdt;
   }
-
-  let total = 0;
-  for (let k = 0; k < K; k++) {
-    const c = energyCount[k];
-    const e = c > 0 ? Math.sqrt(energySum[k] / c) : 0;
-    speciesEnergy[k] += (e - speciesEnergy[k]) * 0.18;
-    total += energySum[k];
-  }
-  meanEnergy = Math.sqrt(total / N);
 
   for (let i = 0; i < N; i++) {
     let x = px[i] + vx[i] * DT;
@@ -579,10 +425,9 @@ function step() {
 }
 
 function draw() {
-  ctx.fillStyle = `rgba(6, 8, 13, ${trailAlpha})`;
+  ctx.fillStyle = `rgba(5, 7, 12, ${TRAIL_ALPHA})`;
   ctx.fillRect(0, 0, W, H);
 
-  // Draw by species to minimize fillStyle switches
   const r = Math.max(1.8, Math.min(W, H) * 0.0028);
   for (let k = 0; k < K; k++) {
     ctx.fillStyle = COLORS[k];
@@ -598,592 +443,43 @@ function draw() {
   }
 }
 
-/* ------------------------------------------------------------------ *
- * Shareable universe URLs
- * ------------------------------------------------------------------ */
-
-class BitWriter {
-  constructor() { this.bytes = []; this.cur = 0; this.n = 0; }
-  write(value, bits) {
-    const max = (1 << bits) - 1;
-    let v = Math.max(0, Math.min(max, Math.round(value)));
-    for (let i = bits - 1; i >= 0; i--) {
-      this.cur = (this.cur << 1) | ((v >> i) & 1);
-      this.n++;
-      if (this.n === 8) {
-        this.bytes.push(this.cur);
-        this.cur = 0;
-        this.n = 0;
-      }
-    }
-  }
-  finish() {
-    if (this.n > 0) {
-      this.bytes.push(this.cur << (8 - this.n));
-      this.cur = 0;
-      this.n = 0;
-    }
-    return new Uint8Array(this.bytes);
-  }
-}
-
-class BitReader {
-  constructor(bytes) { this.bytes = bytes; this.pos = 0; }
-  read(bits) {
-    let v = 0;
-    for (let i = 0; i < bits; i++) {
-      const idx = this.pos >> 3;
-      if (idx >= this.bytes.length) return -1;
-      v = (v << 1) | ((this.bytes[idx] >> (7 - (this.pos & 7))) & 1);
-      this.pos++;
-    }
-    return v;
-  }
-}
-
-function bytesToBase64Url(bytes) {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function base64UrlToBytes(str) {
-  let s = String(str).replace(/-/g, "+").replace(/_/g, "/");
-  while (s.length % 4 !== 0) s += "=";
-  const bin = atob(s);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
-function encodeUniverse() {
-  const bw = new BitWriter();
-  for (let i = 0; i < K; i++) {
-    for (let j = 0; j < K; j++) {
-      bw.write(((matrix[i][j] + 1) / 2) * 127, 7);
-    }
-  }
-  bw.write((friction - 0.70) / 0.01, 5);
-  bw.write((forceScale - 0.30) / 0.05, 5);
-  bw.write((trailAlpha - 0.04) / 0.01, 6);
-  return bytesToBase64Url(bw.finish());
-}
-
-function decodeUniverse(code) {
-  if (typeof code !== "string" || code.length < 8 || code.length > 128) return null;
-  let bytes;
-  try { bytes = base64UrlToBytes(code); } catch (err) { return null; }
-  const br = new BitReader(bytes);
-  const values = [];
-  for (let i = 0; i < K * K; i++) {
-    const q = br.read(7);
-    if (q < 0) return null;
-    values.push((q / 127) * 2 - 1);
-  }
-  const fi = br.read(5);
-  const fo = br.read(5);
-  const tr = br.read(6);
-  if (fi < 0 || fo < 0 || tr < 0) return null;
-  return {
-    values,
-    friction: Math.min(0.94, Math.max(0.70, 0.70 + fi * 0.01)),
-    forceScale: Math.min(1.60, Math.max(0.30, 0.30 + fo * 0.05)),
-    trailAlpha: Math.min(0.45, Math.max(0.04, 0.04 + tr * 0.01))
-  };
-}
-
-function syncSliders() {
-  document.getElementById("slTrail").value = trailAlpha.toFixed(2);
-  document.getElementById("valTrail").textContent = trailAlpha.toFixed(2);
-  document.getElementById("slFric").value = friction.toFixed(2);
-  document.getElementById("valFric").textContent = friction.toFixed(2);
-  document.getElementById("slForce").value = forceScale.toFixed(2);
-  document.getElementById("valForce").textContent = forceScale.toFixed(2);
-}
-
-function applyUniverse(u) {
-  for (let i = 0; i < K; i++) {
-    for (let j = 0; j < K; j++) {
-      matrix[i][j] = u.values[i * K + j];
-    }
-  }
-  friction = u.friction;
-  forceScale = u.forceScale;
-  trailAlpha = u.trailAlpha;
-  activePreset = -1;
-  document.querySelectorAll(".preset-btn").forEach(el => el.classList.remove("active"));
-  document.getElementById("presetNote").textContent = "Shared universe loaded from link - tweak it, then share again.";
-  syncSliders();
-  renderMatrixUI();
-  respawn();
-}
-
-function fallbackCopy(text) {
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.top = "-1000px";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
-  } catch (err) {
-    return false;
-  }
-}
-
-// Resolves true/false fast; never hangs on a clipboard prompt that never settles.
-function copyText(text) {
-  const clip = (navigator.clipboard && window.isSecureContext)
-    ? navigator.clipboard.writeText(text).then(() => true, () => false)
-    : Promise.resolve(false);
-  const timeout = new Promise(resolve => setTimeout(() => resolve("timeout"), 600));
-  return Promise.race([clip, timeout]).then(result => {
-    if (result === true) return true;
-    return fallbackCopy(text);
-  });
-}
-
-function shareUniverse() {
-  const code = encodeUniverse();
-  const url = location.href.split("#")[0] + "#u=" + code;
-  try {
-    history.replaceState(null, "", "#u=" + code);
-  } catch (err) {
-    location.hash = "u=" + code;
-  }
-  const op = ++activity;
-  copyText(url).then(ok => {
-    if (op !== activity) return;
-    toast(ok ? "Universe link copied" : "Link is in the address bar");
-  });
-}
-
-/* ------------------------------------------------------------------ *
- * Generative ambient sonification (Web Audio only)
- * ------------------------------------------------------------------ */
-
-const SCALE = [146.83, 174.61, 220.00, 261.63, 329.63, 392.00]; // D3 F3 A3 C4 E4 G4
-const VOICE_DETUNE = [0, 0.004, -0.005, 0.006, -0.003, 0.005];
-
-let soundOn = false;
-let audioReady = false;
-let actx = null;
-let aOut = null;
-let aTone = null;
-const aVoices = [];
-let lastAudioUpdate = 0;
-
-function makeImpulse(seconds, decay) {
-  const rate = actx.sampleRate;
-  const len = Math.max(1, Math.floor(rate * seconds));
-  const buf = actx.createBuffer(2, len, rate);
-  for (let ch = 0; ch < 2; ch++) {
-    const data = buf.getChannelData(ch);
-    for (let i = 0; i < len; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
-    }
-  }
-  return buf;
-}
-
-function initAudio() {
-  if (audioReady) return true;
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return false;
-  try { actx = new AC(); } catch (err) { return false; }
-
-  aOut = actx.createGain();
-  aOut.gain.value = 0;
-
-  const limiter = actx.createDynamicsCompressor();
-  limiter.threshold.value = -16;
-  limiter.knee.value = 18;
-  limiter.ratio.value = 3.5;
-  limiter.attack.value = 0.008;
-  limiter.release.value = 0.35;
-
-  aOut.connect(limiter);
-  limiter.connect(actx.destination);
-
-  aTone = actx.createBiquadFilter();
-  aTone.type = "lowpass";
-  aTone.frequency.value = 1400;
-  aTone.Q.value = 0.4;
-  aTone.connect(aOut);
-
-  // Feedback delay for space
-  const delay = actx.createDelay(1.2);
-  delay.delayTime.value = 0.37;
-  const feedback = actx.createGain();
-  feedback.gain.value = 0.32;
-  const delayTone = actx.createBiquadFilter();
-  delayTone.type = "lowpass";
-  delayTone.frequency.value = 1800;
-  const delaySend = actx.createGain();
-  delaySend.gain.value = 0.24;
-  const delayWet = actx.createGain();
-  delayWet.gain.value = 0.22;
-
-  aTone.connect(delaySend);
-  delaySend.connect(delay);
-  delay.connect(delayTone);
-  delayTone.connect(feedback);
-  feedback.connect(delay);
-  delayTone.connect(delayWet);
-  delayWet.connect(aOut);
-
-  // Small synthetic reverb
-  const convolver = actx.createConvolver();
-  convolver.buffer = makeImpulse(2.6, 2.4);
-  const revSend = actx.createGain();
-  revSend.gain.value = 0.30;
-  const revWet = actx.createGain();
-  revWet.gain.value = 0.38;
-  aTone.connect(revSend);
-  revSend.connect(convolver);
-  convolver.connect(revWet);
-  revWet.connect(aOut);
-
-  for (let k = 0; k < K; k++) {
-    const gain = actx.createGain();
-    gain.gain.value = 0;
-
-    const filter = actx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = 800;
-    filter.Q.value = 0.7;
-    filter.connect(gain);
-    gain.connect(aTone);
-
-    const osc1 = actx.createOscillator();
-    osc1.type = "sine";
-    osc1.frequency.value = SCALE[k];
-    osc1.connect(filter);
-
-    const osc2 = actx.createOscillator();
-    osc2.type = "triangle";
-    osc2.frequency.value = SCALE[k];
-    osc2.detune.value = VOICE_DETUNE[k] * 100;
-    const sub = actx.createGain();
-    sub.gain.value = 0.22;
-    osc2.connect(sub);
-    sub.connect(filter);
-
-    osc1.start();
-    osc2.start();
-    aVoices.push({ osc1, osc2, filter, gain });
-  }
-
-  audioReady = true;
-  return true;
-}
-
-function fadeAudio(target, seconds) {
-  if (!audioReady) return;
-  const now = actx.currentTime;
-  aOut.gain.cancelScheduledValues(now);
-  aOut.gain.setValueAtTime(aOut.gain.value, now);
-  aOut.gain.linearRampToValueAtTime(target, now + seconds);
-}
-
-function syncAudio() {
-  if (!audioReady) return;
-  if (actx.state === "suspended") actx.resume();
-  const active = soundOn && !paused;
-  fadeAudio(active ? 0.9 : 0, active ? 0.9 : 0.45);
-}
-
-function setSound(on) {
-  if (on) {
-    if (!audioReady && !initAudio()) {
-      toast("Audio is unavailable here");
-      return;
-    }
-    soundOn = true;
-    syncAudio();
-  } else {
-    soundOn = false;
-    if (audioReady) fadeAudio(0, 0.5);
-  }
-  const btn = document.getElementById("btnSound");
-  btn.classList.toggle("active", soundOn);
-  btn.setAttribute("aria-pressed", soundOn ? "true" : "false");
-}
-
-function updateAudio(now) {
-  if (!audioReady || !soundOn || paused) return;
-  if (now - lastAudioUpdate < 55) return;
-  lastAudioUpdate = now;
-  const t = actx.currentTime;
-  for (let k = 0; k < K; k++) {
-    const e = speciesEnergy[k];
-    const norm = e / (e + 0.02);
-    const v = aVoices[k];
-    v.gain.gain.setTargetAtTime(0.010 + norm * 0.060, t, 0.22);
-    v.filter.frequency.setTargetAtTime(420 + norm * 2100, t, 0.30);
-    v.osc2.detune.setTargetAtTime(VOICE_DETUNE[k] * 100 + (norm - 0.5) * 8, t, 0.35);
-    v.osc1.detune.setTargetAtTime((norm - 0.5) * 4, t, 0.35);
-  }
-  const mNorm = meanEnergy / (meanEnergy + 0.02);
-  aTone.frequency.setTargetAtTime(900 + mNorm * 1500, t, 0.5);
-}
-
-/* ------------------------------------------------------------------ *
- * Telemetry badge + sparkline
- * ------------------------------------------------------------------ */
-
-const SPARK_W = 70;
-const SPARK_H = 18;
-const sparkCanvas = document.getElementById("spark");
-const sctx = sparkCanvas.getContext("2d");
-sparkCanvas.width = SPARK_W * 2;
-sparkCanvas.height = SPARK_H * 2;
-sctx.setTransform(2, 0, 0, 2, 0, 0);
-
-function drawSpark() {
-  sctx.clearRect(0, 0, SPARK_W, SPARK_H);
-  const n = energyHistory.length;
-  if (n === 0) return;
-  let max = 0;
-  for (let i = 0; i < n; i++) if (energyHistory[i] > max) max = energyHistory[i];
-  const scale = max > 1e-6 ? 1 / max : 0;
-  if (n === 1) {
-    const y = SPARK_H - 1 - energyHistory[0] * scale * (SPARK_H - 3);
-    sctx.fillStyle = "rgba(56, 224, 199, 0.85)";
-    sctx.fillRect(SPARK_W - 2, Math.max(0, Math.min(SPARK_H - 2, y - 1)), 2, 2);
-    return;
-  }
-  sctx.beginPath();
-  for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1)) * (SPARK_W - 1);
-    const y = SPARK_H - 1 - energyHistory[i] * scale * (SPARK_H - 3);
-    if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
-  }
-  sctx.strokeStyle = "rgba(56, 224, 199, 0.85)";
-  sctx.lineWidth = 1;
-  sctx.lineJoin = "round";
-  sctx.stroke();
-}
-
-function recordEnergy(value) {
-  energyHistory.push(value);
-  while (energyHistory.length > ENERGY_POINTS) energyHistory.shift();
-  drawSpark();
-}
-
-/* ------------------------------------------------------------------ *
- * Toast, snapshot, HUD, shortcuts
- * ------------------------------------------------------------------ */
-
-let toastTimer = 0;
-let activity = 0;
-function toast(message) {
-  activity++;
-  const el = document.getElementById("toast");
-  el.textContent = message;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
-}
-
-function slugify(text) {
-  return String(text)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "universe";
-}
-
-function snapshot() {
-  const base = activePreset >= 0 && PRESETS[activePreset] ? PRESETS[activePreset].name : "custom-universe";
-  const filename = "edge-of-chaos-" + slugify(base) + ".png";
-  const a = document.createElement("a");
-  a.href = canvas.toDataURL("image/png");
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  toast("Snapshot saved");
-}
-
-function setHudVisible(visible) {
-  document.getElementById("hud").classList.toggle("collapsed", !visible);
-  document.getElementById("openHud").classList.toggle("visible", !visible);
-}
-
-function setPaused(value) {
-  paused = value;
-  document.getElementById("btnPause").textContent = paused ? "Resume" : "Pause";
-  if (audioReady) syncAudio();
-}
-
-/* ------------------------------------------------------------------ *
- * Crossbreeding & Continuous Morphing (Drift)
- * ------------------------------------------------------------------ */
-
-let drifting = false;
-let driftFrom = 0;
-let driftTo = 1;
-let driftProgress = 0;
-const DRIFT_DURATION_MS = 22000;
-let lastDriftT = performance.now();
-
-function setDrifting(on) {
-  drifting = !!on && PRESETS.length >= 2;
-  const btn = document.getElementById("btnDrift");
-  btn.classList.toggle("active", drifting);
-  btn.textContent = drifting ? "Drift On" : "Drift";
-  if (drifting) {
-    driftFrom = activePreset >= 0 ? activePreset : 0;
-    driftTo = (driftFrom + 1) % PRESETS.length;
-    driftProgress = 0;
-    lastDriftT = performance.now();
-    document.querySelectorAll(".preset-btn").forEach(el => el.classList.remove("active"));
-    toast("Morphing physics continuously");
-  }
-}
-
-function stepDrift(now) {
-  if (!drifting || PRESETS.length < 2) return;
-  const dtMs = Math.min(100, Math.max(0, now - lastDriftT));
-  lastDriftT = now;
-  driftProgress += dtMs / DRIFT_DURATION_MS;
-  if (driftProgress >= 1) {
-    driftProgress -= 1;
-    driftFrom = driftTo;
-    driftTo = (driftTo + 1) % PRESETS.length;
-  }
-  const t = 0.5 - 0.5 * Math.cos(Math.PI * driftProgress);
-  const mA = PRESETS[driftFrom].matrix;
-  const mB = PRESETS[driftTo].matrix;
-  for (let i = 0; i < K; i++) {
-    for (let j = 0; j < K; j++) {
-      matrix[i][j] = mA[i][j] * (1 - t) + mB[i][j] * t;
-    }
-  }
-}
-
-function breedMatrix() {
-  if (PRESETS.length < 2) return;
-  if (drifting) setDrifting(false);
-  const currentName = activePreset >= 0 && PRESETS[activePreset] ? PRESETS[activePreset].name : "Custom";
-  let partnerIdx = Math.floor(Math.random() * PRESETS.length);
-  if (partnerIdx === activePreset) partnerIdx = (partnerIdx + 1) % PRESETS.length;
-  const partner = PRESETS[partnerIdx];
-  for (let i = 0; i < K; i++) {
-    for (let j = 0; j < K; j++) {
-      const r = Math.random();
-      if (r < 0.45) {
-        matrix[i][j] = partner.matrix[i][j];
-      } else if (r < 0.70) {
-        matrix[i][j] = 0.5 * (matrix[i][j] + partner.matrix[i][j]);
-      }
-    }
-  }
-  activePreset = -1;
-  document.querySelectorAll(".preset-btn").forEach(el => el.classList.remove("active"));
-  document.getElementById("presetNote").textContent =
-    `Hybrid: ${currentName} × ${partner.name} - live organisms adapting without respawn.`;
-  renderMatrixUI();
-  toast(`Bred with ${partner.name}`);
-}
-
-let frames = 0, lastT = performance.now();
 function loop(now) {
   if (!paused) {
     stepDrift(now);
     step();
     draw();
-    frames++;
-    updateAudio(now);
-  }
-  if (now - lastT > 500) {
-    const fps = frames > 0 ? Math.round(frames * 1000 / (now - lastT)) : 0;
-    const rate = paused ? "paused" : fps + " fps";
-    document.getElementById("statText").textContent =
-      `${N} particles · ${rate} · ${meanEnergy.toFixed(3)} energy`;
-    recordEnergy(meanEnergy);
-    if (drifting && !paused) {
-      renderMatrixUI();
-      const pct = Math.round(driftProgress * 100);
-      document.getElementById("presetNote").textContent =
-        `Drifting: ${PRESETS[driftFrom].name} → ${PRESETS[driftTo].name} (${pct}%)`;
-    }
-    frames = 0;
-    lastT = now;
+  } else {
+    lastFrameT = now;
   }
   requestAnimationFrame(loop);
 }
 
-// Controls
-document.getElementById("btnMutate").onclick = () => { if (drifting) setDrifting(false); mutateMatrix(); };
-document.getElementById("btnBreed").onclick = breedMatrix;
-document.getElementById("btnDrift").onclick = () => setDrifting(!drifting);
-document.getElementById("btnRandom").onclick = () => { if (drifting) setDrifting(false); randomMatrix(); };
-document.getElementById("btnReset").onclick = respawn;
-document.getElementById("btnPause").onclick = () => setPaused(!paused);
-document.getElementById("btnShare").onclick = shareUniverse;
-document.getElementById("btnSound").onclick = () => setSound(!soundOn);
+function togglePause() {
+  paused = !paused;
+  document.getElementById("btnPause").textContent = paused ? "Resume" : "Pause";
+}
+
+document.getElementById("btnPause").onclick = togglePause;
+document.getElementById("btnMutate").onclick = nudgeMutation;
+document.getElementById("btnShare").onclick = shareMoment;
 document.getElementById("btnSnap").onclick = snapshot;
-document.getElementById("slTrail").oninput = (e) => {
-  trailAlpha = parseFloat(e.target.value);
-  document.getElementById("valTrail").textContent = trailAlpha.toFixed(2);
-};
-document.getElementById("slFric").oninput = (e) => {
-  friction = parseFloat(e.target.value);
-  document.getElementById("valFric").textContent = friction.toFixed(2);
-};
-document.getElementById("slForce").oninput = (e) => {
-  forceScale = parseFloat(e.target.value);
-  document.getElementById("valForce").textContent = forceScale.toFixed(2);
-};
-document.getElementById("closeHud").onclick = () => setHudVisible(false);
-document.getElementById("openHud").onclick = () => setHudVisible(true);
 
 window.addEventListener("keydown", (e) => {
-  const t = e.target;
-  const tag = t && t.tagName ? t.tagName : "";
-  if (t && (t.isContentEditable || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT")) return;
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-  const key = e.key;
-  if (key === " " || key === "Spacebar") {
-    e.preventDefault();
-    if (!e.repeat) setPaused(!paused);
-  } else if (key === "m" || key === "M") {
-    if (!e.repeat) { if (drifting) setDrifting(false); mutateMatrix(); }
-  } else if (key === "b" || key === "B") {
-    if (!e.repeat) breedMatrix();
-  } else if (key === "d" || key === "D") {
-    if (!e.repeat) setDrifting(!drifting);
-  } else if (key === "r" || key === "R") {
-    if (!e.repeat) respawn();
-  } else if (key === "h" || key === "H") {
-    if (!e.repeat) setHudVisible(document.getElementById("hud").classList.contains("collapsed"));
-  } else if (key === "s" || key === "S") {
-    if (!e.repeat) setSound(!soundOn);
-  } else if (key >= "1" && key <= "9") {
-    if (!e.repeat) loadPreset(parseInt(key, 10) - 1);
-  }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  if (e.key === " ") { e.preventDefault(); togglePause(); }
+  else if (e.key === "m" || e.key === "M") nudgeMutation();
+  else if (e.key === "r" || e.key === "R") respawn();
 });
 
-buildPresetsUI();
-let restored = false;
-if (location.hash.indexOf("#u=") === 0) {
-  const u = decodeUniverse(location.hash.slice(3));
-  if (u) {
-    applyUniverse(u);
-    restored = true;
-  }
+// Boot: honor shared #m= moment if present, otherwise start in a random discovered world
+respawn();
+const shared = location.hash.startsWith("#m=") ? decodeMatrix(location.hash.slice(3)) : null;
+if (shared) {
+  startFrom("Shared Moment", shared, -1, 10000);
+} else {
+  const firstIdx = Math.floor(Math.random() * WORLDS.length);
+  startFrom(WORLDS[firstIdx].name, WORLDS[firstIdx].matrix, firstIdx, 6000);
 }
-if (!restored) {
-  if (PRESETS.length) loadPreset(0); else randomMatrix();
-}
-syncSliders();
 requestAnimationFrame(loop);
 </script>
 </body>

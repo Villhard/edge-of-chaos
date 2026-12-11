@@ -1,6 +1,6 @@
 # Edge of Chaos
 
-An interactive 2D Particle Life terrarium, ambient sonifier, and evolutionary MAP-Elites universe explorer in C.
+An autonomous 2D Particle Life terrarium and evolutionary MAP-Elites universe explorer in C.
 
 **[Open the live terrarium](https://villhard.github.io/edge-of-chaos/)**
 
@@ -11,11 +11,7 @@ An interactive 2D Particle Life terrarium, ambient sonifier, and evolutionary MA
 In Particle Life, the entire physics of a 2D universe with 6 particle species is defined by a single asymmetric $6 \times 6$ interaction matrix (36 numbers between `-1` and `+1`). Most random matrices produce either a boiling gas or a frozen crystal. A thin slice in between - the *edge of chaos* - spontaneously produces multi-layered cells, ciliated organisms, self-propelled segmented gliders, and predator-prey ecosystems.
 
 This repository contains:
-- **`index.html`** - a single-file, zero-dependency Canvas terrarium preloaded with 9 discovered universes:
-  - **Live matrix editing, breeding & morphing** - click matrix cells to bend physics on the fly, hit **Mutate** (`M`) to nudge the ecosystem, **Breed** (`B`) to crossbreed with another species without respawning, or **Drift** (`D`) to continuously morph the laws of physics across all 9 worlds. Drag on the canvas to attract/repel particles (`Shift` or right-drag to repel).
-  - **Shareable universe links** - hit **Share** to encode the current `6x6` matrix and parameters into a compact `#u=...` URL hash.
-  - **Generative Web Audio sonification** - toggle **Sound** (`S`) for a soft 6-voice pentatonic ambient synth driven in real time by each species' kinetic energy.
-  - **Snapshots, telemetry & hotkeys** - download PNG frames (`PNG`), watch the live kinetic energy sparkline, and drive with `Space`, `M`, `B`, `D`, `R`, `S`, `H`, `1`-`9`.
+- **`index.html`** - a minimalist, full-bleed single-file Canvas terrarium with no settings panels or audio. On load it drifts endlessly across the 9 discovered worlds, mixing slight random mutations into every transition so the ecosystem evolves continuously without repeating. Drag to attract particles (`Shift` or right-drag to repel); subtle bottom controls let you pause (`Space`), trigger an immediate mutation (`M`), share a captured moment (`#m=...`), or save a PNG.
 - **`sim.c`** - a fast C engine with spatial hashing (`10x10` toroidal grid), random search (`explore`), **MAP-Elites evolutionary search** (`evolve`) across a `5x5` behavioral archive `(speed x alignment)` with crossover and an anti-monoculture genomic novelty guard, and a long-exposure trail renderer (`render` / `render-matrix`).
 - **`specimens/`** - full-resolution long-exposure portraits of all 9 curated universes.
 
