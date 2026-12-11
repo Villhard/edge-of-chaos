@@ -480,12 +480,22 @@ const oCur = new Int32Array(MAXG * MAXG);
 const cellMass = new Float32Array(MAXG * MAXG);
 const oldToNew = new Int32Array(MAX_N);
 
-// Fast collision buffers (off-kernel pass over top-128 fastest particles, ~0.06 ms)
-const MAX_FAST = 128;
+// Fast collision buffers (off-kernel pass over top-192 fastest particles)
+const MAX_FAST = 192;
 const fastIdx = new Int32Array(MAX_FAST);
 const colStamp = new Uint32Array(MAX_N);
 const coreR2 = new Float64Array(36);
 let colEpoch = 1;
+const IG = 12, IG2 = IG * IG;
+const impGrid = new Float32Array(IG2);
+
+// Particle-Mesh long-range 2D gravity (16x16 torus Poisson solver, warm-started Red-Black SOR)
+const MG = 16, M2 = MG * MG;
+const gMass = new Float32Array(M2);
+const gPhi = new Float32Array(M2);
+const gAx = new Float32Array(M2);
+const gAy = new Float32Array(M2);
+let activeN = Nact;
 
 // 256-entry trig LUT for fast Chladni harmonic wave
 const SIN_N = 256;
@@ -661,9 +671,10 @@ function govern(physMs, dtMs) {
 // ------------------------------------------------------------------
 const BH = {
   mode: 0, // 0=idle, 1=accreting black hole, 2=big bang shockwave
-  x: 0.5, y: 0.5, spin: 1, q: 0, mAcc: 0, eAcc: 0, mTarget: 40,
+  x: 0.5, y: 0.5, spin: 1, scale: 1, q: 0, mAcc: 0, eAcc: 0, mTarget: 40,
+  minSteps: 140, maxSteps: 340,
   steps: 0, front: 0, rEnd: 0.35, vSnap: 0.03, rSnap: 0.035,
-  bangId: 0, cooldown: 0, streak: 0, lastPeakC: -1, lastG: 0,
+  bangId: 0, cooldown: 360, streak: 0, lastPeakC: -1, lastG: 0,
   flash: 0
 };
 
@@ -680,104 +691,93 @@ const EV = {
 
 const CHLADNI_MODES = [[2,1],[1,2],[3,1],[1,3],[2,2],[3,2],[2,3]];
 
-function spawnBlackHole(cx, cy, birthMass) {
+function spawnBlackHole(cx, cy, spinDir, impactE) {
   BH.mode = 1;
   BH.x = cx; BH.y = cy;
-  BH.spin = Math.random() < 0.5 ? 1 : -1;
+  BH.spin = spinDir ? (spinDir >= 0 ? 1 : -1) : (Math.random() < 0.5 ? 1 : -1);
+  const impBoost = clamp(((impactE || 52) - 52) / 110, 0, 0.55);
+  const s = clamp(0.45 + impBoost + 0.95 * Math.pow(Math.random(), 1.35), 0.45, 1.75);
+  BH.scale = s;
   BH.q = 0; BH.mAcc = 0; BH.eAcc = 0;
-  BH.mTarget = Math.max(1200, Nact * 0.45);
-  BH.steps = 0; BH.streak = 0; BH.flash = 0;
+  BH.mTarget = Math.max(450, Nact * clamp(0.16 + 0.25 * s, 0.14, 0.62));
+  BH.minSteps = Math.round(90 + 65 * s);
+  BH.maxSteps = Math.round(220 + 130 * s);
+  BH.steps = 0; BH.streak = 0; BH.flash = 0.85;
   swallowed.fill(0, 0, Nact);
+  impGrid.fill(0);
   spCount = 0; spDeg.fill(0);
-  setStatus("Singularity");
+  setStatus(s < 0.78 ? "Micro Singularity" : (s > 1.28 ? "Supermassive Singularity" : "Singularity"));
+}
+
+function launchCollider() {
+  if (BH.mode !== 0) return;
+  EV.active = null;
+  BH.cooldown = 0;
+  impGrid.fill(0);
+  const V = Math.max(VREF, 1e-4);
+  const spd = Math.min(4.4 * V, 0.24 * R_MAX / DT);
+  const r2 = 0.085 * 0.085;
+  for (let i = 0; i < Nact; i++) {
+    if (swallowed[i]) continue;
+    const dxL = px[i] - 0.36, dyL = py[i] - 0.50;
+    if (dxL * dxL + dyL * dyL < r2) {
+      vx[i] = spd; vy[i] = (0.50 - py[i]) * spd * 1.2;
+      colSpark[i] = 0.65;
+      continue;
+    }
+    const dxR = px[i] - 0.64, dyR = py[i] - 0.50;
+    if (dxR * dxR + dyR * dyR < r2) {
+      vx[i] = -spd; vy[i] = (0.50 - py[i]) * spd * 1.2;
+      colSpark[i] = 0.65;
+    }
+  }
 }
 
 function triggerBigBang() {
   BH.mode = 2;
-  BH.front = 0.015;
-  BH.rEnd = 0.74;
+  BH.front = 0.015 * BH.scale;
+  BH.rEnd = clamp(0.62 + 0.30 * BH.scale, 0.65, 0.98);
   BH.vSnap = Math.max(VREF, 1e-4);
   BH.rSnap = R_MAX;
   BH.bangId++;
   BH.steps = 0;
-  BH.flash = 1.0;
+  BH.flash = clamp(0.82 + 0.22 * BH.scale, 0.82, 1.0);
 
-  // Eject all swallowed particles in a multi-shell supernova burst
+  // Eject all swallowed particles in a multi-shell supernova burst across the whole map
   const V = BH.vSnap;
-  const maxBlastV = Math.min(8.5 * V, 0.34 * R_MAX / DT);
+  const maxBlastV = Math.min((7.5 + 3.5 * BH.scale) * V, 0.45 * R_MAX / DT);
   let ejected = 0;
   for (let i = 0; i < Nact; i++) {
     if (!swallowed[i]) continue;
     swallowed[i] = 0;
     bhHit[i] = BH.bangId;
     const ang = (ejected * 2.3999632 + Math.random() * 0.25) % 6.2831853;
-    const shell = 0.32 + 0.68 * Math.pow(Math.random(), 0.65);
+    const shell = 0.22 + 0.78 * Math.pow(Math.random(), 0.55);
     const spdE = maxBlastV * shell;
-    const r0 = 0.008 + Math.random() * 0.025;
+    const r0 = (0.008 + Math.random() * 0.025) * Math.max(0.7, BH.scale);
     let nx = BH.x + Math.cos(ang) * r0;
     let ny = BH.y + Math.sin(ang) * r0;
     nx -= Math.floor(nx); ny -= Math.floor(ny);
     px[i] = nx; py[i] = ny;
-    vx[i] = Math.cos(ang) * spdE - Math.sin(ang) * BH.spin * spdE * 0.14;
-    vy[i] = Math.sin(ang) * spdE + Math.cos(ang) * BH.spin * spdE * 0.14;
+    vx[i] = Math.cos(ang) * spdE - Math.sin(ang) * BH.spin * spdE * 0.12;
+    vy[i] = Math.sin(ang) * spdE + Math.cos(ang) * BH.spin * spdE * 0.12;
     colSpark[i] = 1.0;
-    qGlow[i] = 0.85;
+    qGlow[i] = 0.92;
     ejected++;
   }
 
-  setStatus("Big Bang");
+  setStatus(BH.scale > 1.28 ? "Supernova Big Bang" : "Big Bang");
   nudgeMutation();
-}
-
-function checkOrganicCollapse() {
-  if (BH.mode !== 0 || BH.cooldown > 0 || EV.active) return;
-  if (frame % 8 !== 0) return;
-  if (G !== BH.lastG) { BH.streak = 0; BH.lastG = G; }
-  const cells = G * G;
-  let mTotal = 0;
-  for (let c = 0; c < cells; c++) {
-    let m = 0;
-    const s = oStart[c], e = s + oCount[c];
-    for (let i = s; i < e; i++) m += massK[kind[i]];
-    cellMass[c] = m;
-    mTotal += m;
-  }
-  const mMean = 9 * mTotal / cells;
-  const thresh = Math.max(3.2 * mMean, 24);
-  let bestM = 0, bestC = -1;
-  for (let gy = 0; gy < G; gy++) {
-    for (let gx = 0; gx < G; gx++) {
-      let m9 = 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        const ny = (gy + dy + G) % G;
-        const row = ny * G;
-        for (let dx = -1; dx <= 1; dx++) m9 += cellMass[row + ((gx + dx + G) % G)];
-      }
-      if (m9 > bestM) { bestM = m9; bestC = gy * G + gx; }
-    }
-  }
-  if (bestM >= thresh && bestC >= 0) {
-    const px0 = bestC % G, py0 = (bestC / G) | 0;
-    const lx0 = BH.lastPeakC % G, ly0 = (BH.lastPeakC / G) | 0;
-    let dx = Math.abs(px0 - lx0); if (dx > G * 0.5) dx = G - dx;
-    let dy = Math.abs(py0 - ly0); if (dy > G * 0.5) dy = G - dy;
-    BH.streak = (BH.lastPeakC >= 0 && dx <= 1 && dy <= 1) ? BH.streak + 1 : 1;
-    BH.lastPeakC = bestC;
-    if (BH.streak >= 4) {
-      spawnBlackHole((px0 + 0.5) / G, (py0 + 0.5) / G, bestM);
-    }
-  } else {
-    BH.streak = 0;
-  }
 }
 
 function stepEventDirector() {
   if (BH.cooldown > 0) BH.cooldown--;
   if (BH.mode === 1) {
     BH.steps++;
+    BH.flash *= 0.80;
     const V = Math.max(VREF, 1e-4);
     BH.q = clamp((BH.mAcc + 0.15 * BH.eAcc / (V * V)) / BH.mTarget, 0, 1);
-    if ((BH.q >= 1 && BH.steps >= 150) || BH.steps >= 340) {
+    if ((BH.q >= 1 && BH.steps >= BH.minSteps) || BH.steps >= BH.maxSteps) {
       triggerBigBang();
     }
     return;
@@ -836,22 +836,16 @@ function stepEventDirector() {
   if (simT >= EV.nextT) {
     if (T.regime === "boil" || C.storm > 0.35) { EV.nextT = simT + 6; return; }
     const pool = [
-      { id: "eclipse", w: 0.28 },
-      { id: "chladni", w: T.D < 2.6 ? 0.36 : 0.24 },
-      { id: "leviathan", w: T.D > 2.2 ? 0.36 : 0.24 },
-      { id: "blackHole", w: BH.cooldown === 0 ? 0.22 : 0 },
+      { id: "eclipse", w: 0.32 },
+      { id: "chladni", w: T.D < 2.6 ? 0.38 : 0.30 },
+      { id: "leviathan", w: T.D > 2.2 ? 0.38 : 0.30 },
     ].filter((x) => x.w > 0 && x.id !== EV.last);
     let tot = 0; for (const p of pool) tot += p.w;
     let r = Math.random() * tot, pick = pool[0].id;
     for (const p of pool) { r -= p.w; if (r <= 0) { pick = p.id; break; } }
     EV.last = pick;
     EV.t = 0;
-    if (pick === "blackHole") {
-      // Collapse the densest current cell
-      let bestC = 0;
-      for (let c = 1; c < G * G; c++) if (oCount[c] > oCount[bestC]) bestC = c;
-      spawnBlackHole(((bestC % G) + 0.5) / G, (((bestC / G) | 0) + 0.5) / G, Math.max(30, oCount[bestC] * 3));
-    } else if (pick === "eclipse") {
+    if (pick === "eclipse") {
       EV.active = "eclipse"; EV.dur = 11.5; EV.eEnv = 0; EV.eSnap = 0;
     } else if (pick === "chladni") {
       EV.active = "chladni"; EV.dur = 12.5; EV.cEnv = 0;
@@ -1115,6 +1109,8 @@ function respawn() {
   qs.fill(0);
   qGlow.fill(0);
   swallowed.fill(0);
+  gPhi.fill(0);
+  impGrid.fill(0);
   BH.mode = 0;
   for (let i = 0; i < MAX_N; i++) {
     px[i] = Math.random();
@@ -1367,6 +1363,7 @@ function sortParticles() {
     oCur[c] = sum;
     sum += oCount[c];
   }
+  activeN = sum;
   let swDst = sum;
   for (let i = 0; i < Nact; i++) {
     let dst;
@@ -1429,8 +1426,11 @@ function buildLUT() {
     lutSK[s] = LUT_N / (rk * rk);
     invRK[s] = 1 / rk;
     coreK[s] = 0.75 * rk * b;
-    let fk = clamp(FRICTION + fricOffK[s], 0.72, 0.935);
-    if (eEnv > 0) fk += (0.996 - fk) * eEnv;
+    // True inertia: lower ambient drag + heavier species retain momentum longer (a_drag = -gamma/m * v)
+    const rawFric = clamp(FRICTION + fricOffK[s], 0.72, 0.935);
+    const drag = (1 - rawFric) * 0.42 / Math.pow(massK[s], 0.65);
+    let fk = clamp(1 - drag, 0.88, 0.972);
+    if (eEnv > 0) fk += (0.997 - fk) * eEnv;
     fricK[s] = fk;
   }
   for (let a = 0; a < K; a++) {
@@ -1568,15 +1568,72 @@ function runKernel(mask) {
   return fn(kctx);
 }
 
+function computeGravity() {
+  gMass.fill(0);
+  let totM = 0;
+  for (let i = 0; i < activeN; i++) {
+    let gx = (px[i] * MG) | 0, gy = (py[i] * MG) | 0;
+    if (gx >= MG) gx = MG - 1;
+    if (gy >= MG) gy = MG - 1;
+    const m = massK[kind[i]];
+    gMass[gy * MG + gx] += m;
+    totM += m;
+  }
+  const mean = totM / M2;
+  const invMean = 1 / Math.max(mean, 1);
+  for (let c = 0; c < M2; c++) {
+    gMass[c] = (gMass[c] - mean) * invMean;
+  }
+  // 6 warm-started Red-Black SOR iterations on 16x16 torus: laplacian(phi) = -delta
+  const omega = 1.62;
+  const mask = MG - 1;
+  for (let it = 0; it < 6; it++) {
+    for (let color = 0; color < 2; color++) {
+      for (let y = 0; y < MG; y++) {
+        const yU = ((y - 1) & mask) * MG;
+        const yD = ((y + 1) & mask) * MG;
+        const row = y * MG;
+        for (let x = (y + color) & 1; x < MG; x += 2) {
+          const xL = (x - 1) & mask;
+          const xR = (x + 1) & mask;
+          const c = row + x;
+          const target = 0.25 * (gPhi[row + xL] + gPhi[row + xR] + gPhi[yU + x] + gPhi[yD + x] + gMass[c]);
+          gPhi[c] += omega * (target - gPhi[c]);
+        }
+      }
+    }
+  }
+  // Remove DC drift from warm-started potential
+  let phiSum = 0;
+  for (let c = 0; c < M2; c++) phiSum += gPhi[c];
+  const phiMean = phiSum / M2;
+  for (let c = 0; c < M2; c++) gPhi[c] -= phiMean;
+
+  // Central-difference gravitational acceleration (+grad(phi) pulls toward mass excess)
+  const eEnv = EV.active === "eclipse" ? EV.eEnv : 0;
+  const gravMul = (1 - eEnv) * (BH.mode === 2 ? 0.25 : 1.0) * 0.18 * SCALE * DT;
+  for (let y = 0; y < MG; y++) {
+    const yU = ((y - 1) & mask) * MG;
+    const yD = ((y + 1) & mask) * MG;
+    const row = y * MG;
+    for (let x = 0; x < MG; x++) {
+      const c = row + x;
+      gAx[c] = gravMul * 0.5 * (gPhi[row + ((x + 1) & mask)] - gPhi[row + ((x - 1) & mask)]);
+      gAy[c] = gravMul * 0.5 * (gPhi[yD + x] - gPhi[yU + x]);
+    }
+  }
+}
+
 function runFastCollisions() {
+  for (let c = 0; c < IG2; c++) impGrid[c] *= 0.92;
   const V = Math.max(VREF, 1e-4);
-  const vMin2 = (0.75 * V) * (0.75 * V);
+  const vMin2 = (0.70 * V) * (0.70 * V);
   const limit = BH.mode === 1 ? 96 : MAX_FAST;
   let nFast = 0;
-  // Collect up to 128 fastest particles (stride spreads sampling across the whole canvas)
-  const scanStride = Nact > 2048 ? 3 : 1;
+  // Collect fastest active particles (stride spreads sampling across the whole canvas)
+  const scanStride = activeN > 4096 ? 2 : 1;
   const startOff = frame % scanStride;
-  for (let i = startOff; i < Nact; i += scanStride) {
+  for (let i = startOff; i < activeN; i += scanStride) {
     const s2 = vx[i] * vx[i] + vy[i] * vy[i];
     if (s2 > vMin2) {
       fastIdx[nFast++] = i;
@@ -1587,9 +1644,11 @@ function runFastCollisions() {
 
   colEpoch++;
   const bhActive = BH.mode === 1;
-  const bhH = bhActive ? R_MAX * (0.30 + 0.35 * BH.q) : 0;
+  const canBirthBH = BH.mode === 0 && BH.cooldown === 0 && !EV.active;
+  const bhH = bhActive ? (0.015 + 0.048 * BH.q) * BH.scale : 0;
   const bhH2 = bhH * bhH;
   let bhImpactE = 0;
+  let bornBH = false;
 
   for (let f = 0; f < nFast; f++) {
     const i = fastIdx[f];
@@ -1631,22 +1690,40 @@ function runFastCollisions() {
       colStamp[i] = colEpoch;
       colStamp[j] = colEpoch;
       const wi = invMassK[ki], wj = invMassK[kind[j]];
-      const hyper = bestA >= 2.5 * V;
+      const hyper = bestA >= 2.1 * V;
       const e = hyper ? 0.2 : 1.0;
       const J = (1 + e) * bestA / (wi + wj);
+      const dvx0 = vxi - vx[j], dvy0 = vyi - vy[j];
       vx[i] -= J * wi * bestNx; vy[i] -= J * wi * bestNy;
       vx[j] += J * wj * bestNx; vy[j] += J * wj * bestNy;
-      const sp = hyper ? 1.0 : clamp(0.25 + 0.25 * (bestA - 0.9 * V) / (1.6 * V), 0.25, 0.55);
+      const sp = hyper ? 1.0 : clamp(0.25 + 0.25 * (bestA - 0.9 * V) / (1.2 * V), 0.25, 0.55);
       if (sp > colSpark[i]) colSpark[i] = sp;
       if (sp > colSpark[j]) colSpark[j] = sp;
-      if (hyper && bhActive && bhImpactE < 2 * V * V) {
-        let mx = xi + 0.5 * bestRx - BH.x, my = yi + 0.5 * bestRy - BH.y;
-        if (mx > 0.5) mx -= 1; else if (mx < -0.5) mx += 1;
-        if (my > 0.5) my -= 1; else if (my < -0.5) my += 1;
-        if (mx * mx + my * my < bhH2) {
-          const loss = 0.5 * (1 - e * e) * bestA * bestA / (wi + wj);
-          bhImpactE += loss;
-          BH.eAcc += loss;
+      if (hyper) {
+        let mx = xi + 0.5 * bestRx, my = yi + 0.5 * bestRy;
+        mx -= Math.floor(mx); my -= Math.floor(my);
+        if (canBirthBH && !bornBH) {
+          const vNorm = bestA / V;
+          const eRel = (vNorm * vNorm) / (wi + wj);
+          let ix = (mx * IG) | 0, iy = (my * IG) | 0;
+          if (ix >= IG) ix = IG - 1;
+          if (iy >= IG) iy = IG - 1;
+          const ic = iy * IG + ix;
+          impGrid[ic] += eRel;
+          if (impGrid[ic] >= 28.0) {
+            const spinDir = bestRx * dvy0 - bestRy * dvx0;
+            spawnBlackHole(mx, my, spinDir, impGrid[ic]);
+            bornBH = true;
+          }
+        } else if (bhActive && bhImpactE < 2 * V * V) {
+          let dxB = mx - BH.x, dyB = my - BH.y;
+          if (dxB > 0.5) dxB -= 1; else if (dxB < -0.5) dxB += 1;
+          if (dyB > 0.5) dyB -= 1; else if (dyB < -0.5) dyB += 1;
+          if (dxB * dxB + dyB * dyB < bhH2) {
+            const loss = 0.5 * (1 - e * e) * bestA * bestA / (wi + wj);
+            bhImpactE += loss;
+            BH.eAcc += loss;
+          }
         }
       }
     }
@@ -1655,7 +1732,7 @@ function runFastCollisions() {
 
 function step() {
   sortParticles();
-  checkOrganicCollapse();
+  computeGravity();
   stepEventDirector();
 
   const doSprings = springG > 0.02 && BH.mode === 0;
@@ -1711,21 +1788,23 @@ function step() {
   const mask = (doPhase ? 1 : 0) | (doAlign ? 2 : 0) | (doQuorum ? 4 : 0) | (doConv ? 8 : 0) | (doSprings ? 16 : 0);
   lineCount = runKernel(mask);
 
-  const fdt = FORCE_SCALE * DT;
+  const fdt = FORCE_SCALE * 0.62 * DT;
   const hasPulse = Math.abs(pulse.a) > 0.05, pulseR2 = pulse.r * pulse.r;
   const phaseNoise = 0.14 * C.storm;
   const invRho0 = 1 / (Nact * Math.PI * convR2);
   const on = qOn - 0.55 * C.storm;
   const V = Math.max(VREF, 1e-4);
-  const maxV = BH.mode === 2 ? Math.min(9 * V, 0.36 * R_MAX / DT) : Math.min(6 * V, 0.25 * R_MAX / DT);
+  const maxV = BH.mode === 2 ? Math.min(12 * V, 0.46 * R_MAX / DT) : Math.min(6 * V, 0.25 * R_MAX / DT);
   const maxV2 = maxV * maxV;
+  const bangVac = BH.mode === 2 ? clamp(1 - BH.steps / 50, 0, 1) : 0;
 
   // Precompute active cosmic event constants
   const bhAccrete = BH.mode === 1;
   const bhBang = BH.mode === 2;
-  const bhH = bhAccrete ? (0.018 + 0.056 * BH.q) : 0;
+  const bhH = bhAccrete ? (0.015 + 0.048 * BH.q) * BH.scale : 0;
   const bhH2 = bhH * bhH;
-  const bhR = 0.44 + 0.16 * BH.q, bhR2 = bhR * bhR;
+  const bhR = clamp((0.36 + 0.14 * BH.q) * BH.scale, 0.18, 0.82), bhR2 = bhR * bhR;
+  const bhCapLimit = Math.round(45 + 75 * BH.scale);
   const bhSoft2 = (0.35 * bhH) * (0.35 * bhH) + 1e-5;
   let bhCaptured = 0;
   const bangReach = bhBang ? BH.front + 0.04 : 0;
@@ -1804,8 +1883,18 @@ function step() {
     }
 
     const fdtM = fdt * invMassK[ki];
-    let nvx = vx[i] * fricK[ki] + fx * fdtM;
-    let nvy = vy[i] * fricK[ki] + fy * fdtM;
+    // Bilinear interpolation of long-range 2D gravitational acceleration (mass-independent)
+    const gxF = xi * MG - 0.5, gyF = yi * MG - 0.5;
+    const gx0 = Math.floor(gxF), gy0 = Math.floor(gyF);
+    const tx = gxF - gx0, ty = gyF - gy0;
+    const x0 = gx0 & 15, x1 = (gx0 + 1) & 15;
+    const y0 = (gy0 & 15) * MG, y1 = ((gy0 + 1) & 15) * MG;
+    const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+    const gravX = gAx[y0 + x0] * w00 + gAx[y0 + x1] * w10 + gAx[y1 + x0] * w01 + gAx[y1 + x1] * w11;
+    const gravY = gAy[y0 + x0] * w00 + gAy[y0 + x1] * w10 + gAy[y1 + x0] * w01 + gAy[y1 + x1] * w11;
+    const fricEff = bangVac > 0 ? (fricK[ki] + (0.986 - fricK[ki]) * bangVac) : fricK[ki];
+    let nvx = vx[i] * fricEff + fx * fdtM + gravX;
+    let nvy = vy[i] * fricEff + fy * fdtM + gravY;
     if (doAlign && SW[i] > 0) {
       const kAl = effAlign / (SW[i] + 2);
       nvx += kAl * (SVX[i] - SW[i] * vx[i]);
@@ -1818,7 +1907,7 @@ function step() {
       if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
       if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
       const d2 = rx * rx + ry * ry;
-      if (d2 < bhH2 && bhCaptured < 120) {
+      if (d2 < bhH2 && bhCaptured < bhCapLimit) {
         bhCaptured++;
         swallowed[i] = 1;
         const m = massK[ki];
@@ -1833,7 +1922,7 @@ function step() {
         const invU = 1 / Math.sqrt(d2 + bhSoft2);
         const ux = rx * invU, uy = ry * invU;
         const ff = 1 - d / bhR;
-        const vf = V * (0.35 + 1.55 * ff * ff) * (0.75 + 0.55 * BH.q);
+        const vf = V * (0.30 + 1.45 * ff * ff) * (0.65 + 0.55 * BH.q) * (0.72 + 0.35 * BH.scale);
         nvx += vf * (-1.25 * ux - 0.85 * BH.spin * uy);
         nvy += vf * (-1.25 * uy + 0.85 * BH.spin * ux);
         if (d < bhH * 2.4 && 0.75 > qGlow[i]) qGlow[i] = 0.75;
@@ -1849,8 +1938,8 @@ function step() {
         let ux, uy;
         if (d > 1e-6) { ux = rx / d; uy = ry / d; }
         else { const a = (i * 2.3999632) % 6.2831853; ux = Math.cos(a); uy = Math.sin(a); }
-        const falloff = clamp(1 - 0.65 * d / BH.rEnd, 0.2, 1);
-        const blast = 5.2 * BH.vSnap * falloff;
+        const falloff = clamp(1 - 0.50 * d / BH.rEnd, 0.30, 1);
+        const blast = (4.5 + 2.2 * BH.scale) * BH.vSnap * falloff;
         nvx += ux * blast;
         nvy += uy * blast;
         colSpark[i] = 1.0;
@@ -1985,8 +2074,8 @@ function draw() {
 
   // Fade previous trail cleanly via multiplicative blend (modulated by rare events)
   let effectiveTrail = clamp(trailAlpha + 0.06 * C.storm, 0.06, 0.24);
-  if (BH.mode === 2 && BH.steps < 45) {
-    effectiveTrail *= 0.42; // long glowing supernova rays during Big Bang
+  if (BH.mode === 2 && BH.steps < 55) {
+    effectiveTrail *= 0.36 + 0.64 * (BH.steps / 55);
   } else if (EV.active === "eclipse") {
     effectiveTrail = effectiveTrail * (1 - EV.eEnv) + 0.028 * EV.eEnv + (EV.t > 8.5 && EV.t < 9.8 ? 0.05 : 0);
   } else if (EV.active === "chladni") {
@@ -2078,9 +2167,9 @@ function draw() {
   gl.disableVertexAttribArray(locPtKind);
   gl.disableVertexAttribArray(locPtBoost);
 
-  // Erase trail inside massive black hole event horizon
+  // Erase trail inside black hole event horizon
   if (BH.mode === 1) {
-    const h = 0.018 + 0.056 * BH.q;
+    const h = (0.015 + 0.048 * BH.q) * BH.scale;
     gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
     drawDisc(BH.x, BH.y, h, 0, 0, 0, 1.0);
   }
@@ -2102,8 +2191,8 @@ function draw() {
 
   // 5. Overlay crisp cosmic event geometry (Massive Black Hole void & accretion arcs / Supernova Big Bang)
   if (BH.mode === 1) {
-    const jitter = BH.q > 0.78 ? (Math.sin(BH.steps * 1.9) * 0.004 * (BH.q - 0.78) * 4.5) : 0;
-    const h = (0.018 + 0.056 * BH.q) + jitter;
+    const jitter = BH.q > 0.78 ? (Math.sin(BH.steps * 1.9) * 0.004 * BH.scale * (BH.q - 0.78) * 4.5) : 0;
+    const h = (0.015 + 0.048 * BH.q) * BH.scale + jitter;
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     drawDisc(BH.x, BH.y, h * 0.96, 0.002, 0.004, 0.008, 0.99);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
@@ -2116,6 +2205,9 @@ function draw() {
     drawRing(BH.x, BH.y, h * 1.12, h * 1.62, spinA + 3.0, spinA + 5.1, 1.0, 0.92, 0.78, bright * 0.72);
     if (hot > 0.02) {
       drawRing(BH.x, BH.y, h * 0.88, h * 1.12, 0, 6.2831853, 1.0, 0.98, 0.95, hot * 0.85);
+    }
+    if (BH.flash > 0.03) {
+      drawDisc(BH.x, BH.y, 0.014 + 0.065 * BH.flash, 1.0, 0.98, 0.92, BH.flash * 0.88);
     }
   } else if (BH.mode === 2) {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
@@ -2168,7 +2260,7 @@ window.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
   if (e.key === " ") { e.preventDefault(); togglePause(); }
   else if (e.key === "m" || e.key === "M") nudgeMutation();
-  else if (e.key === "b" || e.key === "B") { if (BH.mode === 0) { EV.active = null; spawnBlackHole(0.5, 0.5, Nact * 0.35); } }
+  else if (e.key === "b" || e.key === "B") launchCollider();
   else if (e.key === "r" || e.key === "R") respawn();
 });
 
