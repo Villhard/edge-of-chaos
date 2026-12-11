@@ -117,13 +117,22 @@
     display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
     margin-bottom: 12px;
   }
+  .actions.alt {
+    grid-template-columns: repeat(3, 1fr);
+    margin-top: -6px;
+  }
   .btn {
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid var(--border); border-radius: 7px;
     color: var(--text); font-size: 11px; padding: 6px 4px;
-    cursor: pointer; transition: background 0.15s;
+    cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s;
   }
   .btn:hover { background: rgba(255, 255, 255, 0.11); }
+  .btn.active {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(56, 224, 199, 0.12);
+  }
   .slider-row {
     display: flex; align-items: center; justify-content: space-between;
     gap: 10px; margin-bottom: 7px; font-size: 11px; color: var(--muted);
@@ -137,21 +146,38 @@
   }
   .badge {
     position: fixed; bottom: 14px; left: 16px;
+    display: flex; align-items: center; gap: 9px;
     font-size: 11px; color: rgba(160, 180, 210, 0.55);
     letter-spacing: 0.04em; pointer-events: none;
     font-variant-numeric: tabular-nums;
   }
+  .badge canvas { width: 70px; height: 18px; opacity: 0.8; }
+  .toast {
+    position: fixed; bottom: 26px; left: 50%;
+    transform: translate(-50%, 8px);
+    background: rgba(10, 14, 24, 0.92);
+    border: 1px solid rgba(56, 224, 199, 0.35);
+    color: #d8fff8;
+    font-size: 12px; letter-spacing: 0.02em;
+    padding: 8px 14px; border-radius: 999px;
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    z-index: 20;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
 </style>
 </head>
 <body>
 <canvas id="canvas"></canvas>
 <button class="toggle-btn" id="openHud">Controls</button>
-<div class="badge" id="stats"></div>
+<div class="badge" id="stats"><span id="statText">1400 particles</span><canvas id="spark"></canvas></div>
+<div class="toast" id="toast"></div>
 
 <div class="hud" id="hud">
   <div class="header">
     <span class="title">Edge of Chaos</span>
-    <button class="icon-btn" id="closeHud" title="Hide panel">×</button>
+    <button class="icon-btn" id="closeHud" title="Hide panel (H)">×</button>
   </div>
 
   <div class="preset-grid" id="presets"></div>
@@ -164,10 +190,15 @@
   <div class="matrix-wrap" id="matrix"></div>
 
   <div class="actions">
-    <button class="btn" id="btnMutate">Mutate</button>
-    <button class="btn" id="btnRandom">Random</button>
-    <button class="btn" id="btnReset">Respawn</button>
-    <button class="btn" id="btnPause">Pause</button>
+    <button class="btn" id="btnMutate" title="Mutate matrix (M)">Mutate</button>
+    <button class="btn" id="btnRandom" title="Generate a random universe">Random</button>
+    <button class="btn" id="btnReset" title="Respawn particles (R)">Respawn</button>
+    <button class="btn" id="btnPause" title="Pause / resume (Space)">Pause</button>
+  </div>
+  <div class="actions alt">
+    <button class="btn" id="btnShare" title="Copy a shareable link to this universe">Share</button>
+    <button class="btn" id="btnSound" title="Toggle ambient sonification (S)">Sound</button>
+    <button class="btn" id="btnSnap" title="Download a PNG snapshot">Snapshot</button>
   </div>
 
   <div class="slider-row">
@@ -187,7 +218,8 @@
   </div>
 
   <div class="hint">
-    Drag on canvas to attract particles. Hold Shift or right-drag to repel.
+    Drag to attract · Shift or right-drag to repel.<br>
+    Space pause · M mutate · R respawn · S sound · H hide · 1–9 presets
   </div>
 </div>
 
@@ -238,6 +270,24 @@ const PRESETS = [
     tag: "seed 122 · banded worms",
     note: "Sparse strong rules generating segmented striped caterpillars and curved violet comets.",
     matrix: [[-0.835,0.000,-0.917,-0.658,0.975,0.000],[0.355,-0.619,0.000,0.000,0.000,-0.772],[0.000,0.000,-0.540,0.000,0.703,0.000],[0.987,0.000,0.381,0.777,0.886,0.000],[-0.738,0.000,0.884,-0.682,0.000,0.000],[0.762,0.571,0.000,-0.376,0.000,0.961]]
+  },
+  {
+    name: "Corallium Micra",
+    tag: "evolved · slow reef",
+    note: "MAP-Elites slow niche: dense meadow of shimmering cyan coral polyps and amber micro-colonies.",
+    matrix: [[-0.860,-0.921,0.000,0.000,-0.843,0.000],[0.000,0.000,0.664,-0.797,0.073,0.984],[-0.912,0.000,-0.747,-0.886,-0.567,0.000],[0.000,0.000,0.445,-0.799,0.000,-0.767],[-0.863,-0.624,0.000,0.000,-0.568,-0.628],[0.000,0.000,0.425,0.818,-0.364,-0.383]]
+  },
+  {
+    name: "Lotus Annulatus",
+    tag: "evolved · ringed bloom",
+    note: "MAP-Elites crystal niche: glowing green-gold worms in cyan force rings alongside drifting violet-coral lotus buds.",
+    matrix: [[-0.624,-0.935,-0.395,-0.097,-0.579,0.536],[0.237,-0.334,0.554,0.218,-0.191,-0.856],[0.780,0.616,0.514,0.900,0.000,-0.365],[0.663,-0.765,0.367,-0.633,-0.551,0.633],[-0.559,0.061,0.531,0.522,0.612,0.883],[0.710,0.262,0.583,0.247,-0.538,-0.204]]
+  },
+  {
+    name: "Mandibula Apex",
+    tag: "evolved · top score 1.29",
+    note: "Highest-scoring MAP-Elites organism: a giant armored predator with a golden core, pink mandibles, and cyan shell.",
+    matrix: [[-0.021,-0.573,0.880,-0.849,0.000,-0.115],[0.601,0.457,-0.429,0.000,-0.793,-0.957],[0.000,-0.788,0.000,0.776,-0.118,-1.000],[0.000,-0.842,0.610,-0.919,0.501,0.110],[-0.119,0.104,0.349,-0.682,0.055,-0.600],[0.524,0.420,-0.517,-0.515,0.527,0.000]]
   }
 ];
 // PRESETS_END
@@ -280,6 +330,14 @@ const head = new Int32Array(GRID * GRID);
 const next = new Int32Array(N);
 let matrix = Array.from({ length: K }, () => new Float32Array(K));
 
+// Telemetry
+const speciesEnergy = new Float64Array(K);
+const energySum = new Float64Array(K);
+const energyCount = new Int32Array(K);
+let meanEnergy = 0;
+const ENERGY_POINTS = 48;
+const energyHistory = [];
+
 function respawn() {
   for (let i = 0; i < N; i++) {
     px[i] = Math.random();
@@ -293,7 +351,7 @@ function respawn() {
 }
 
 function loadPreset(idx) {
-  if (!PRESETS.length) return;
+  if (!PRESETS.length || idx < 0 || idx >= PRESETS.length) return;
   activePreset = idx;
   const p = PRESETS[idx];
   for (let i = 0; i < K; i++) {
@@ -326,6 +384,7 @@ function randomMatrix() {
       matrix[i][j] = Math.random() < 0.25 ? 0 : (Math.random() * 2 - 1);
     }
   }
+  activePreset = -1;
   document.querySelectorAll(".preset-btn").forEach(el => el.classList.remove("active"));
   document.getElementById("presetNote").textContent = "Uncharted random universe.";
   renderMatrixUI();
@@ -426,6 +485,9 @@ function step() {
   const invOneMinusBeta = 1 / (1 - BETA);
   const fdt = forceScale * DT;
 
+  energySum.fill(0);
+  energyCount.fill(0);
+
   for (let i = 0; i < N; i++) {
     const xi = px[i], yi = py[i];
     const rowM = matrix[kind[i]];
@@ -485,7 +547,21 @@ function step() {
 
     vx[i] = vx[i] * friction + fx * fdt;
     vy[i] = vy[i] * friction + fy * fdt;
+
+    const sp = vx[i] * vx[i] + vy[i] * vy[i];
+    const kk = kind[i];
+    energySum[kk] += sp;
+    energyCount[kk]++;
   }
+
+  let total = 0;
+  for (let k = 0; k < K; k++) {
+    const c = energyCount[k];
+    const e = c > 0 ? Math.sqrt(energySum[k] / c) : 0;
+    speciesEnergy[k] += (e - speciesEnergy[k]) * 0.18;
+    total += energySum[k];
+  }
+  meanEnergy = Math.sqrt(total / N);
 
   for (let i = 0; i < N; i++) {
     let x = px[i] + vx[i] * DT;
@@ -517,16 +593,443 @@ function draw() {
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * Shareable universe URLs
+ * ------------------------------------------------------------------ */
+
+class BitWriter {
+  constructor() { this.bytes = []; this.cur = 0; this.n = 0; }
+  write(value, bits) {
+    const max = (1 << bits) - 1;
+    let v = Math.max(0, Math.min(max, Math.round(value)));
+    for (let i = bits - 1; i >= 0; i--) {
+      this.cur = (this.cur << 1) | ((v >> i) & 1);
+      this.n++;
+      if (this.n === 8) {
+        this.bytes.push(this.cur);
+        this.cur = 0;
+        this.n = 0;
+      }
+    }
+  }
+  finish() {
+    if (this.n > 0) {
+      this.bytes.push(this.cur << (8 - this.n));
+      this.cur = 0;
+      this.n = 0;
+    }
+    return new Uint8Array(this.bytes);
+  }
+}
+
+class BitReader {
+  constructor(bytes) { this.bytes = bytes; this.pos = 0; }
+  read(bits) {
+    let v = 0;
+    for (let i = 0; i < bits; i++) {
+      const idx = this.pos >> 3;
+      if (idx >= this.bytes.length) return -1;
+      v = (v << 1) | ((this.bytes[idx] >> (7 - (this.pos & 7))) & 1);
+      this.pos++;
+    }
+    return v;
+  }
+}
+
+function bytesToBase64Url(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(str) {
+  let s = String(str).replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4 !== 0) s += "=";
+  const bin = atob(s);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function encodeUniverse() {
+  const bw = new BitWriter();
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      bw.write(((matrix[i][j] + 1) / 2) * 127, 7);
+    }
+  }
+  bw.write((friction - 0.70) / 0.01, 5);
+  bw.write((forceScale - 0.30) / 0.05, 5);
+  bw.write((trailAlpha - 0.04) / 0.01, 6);
+  return bytesToBase64Url(bw.finish());
+}
+
+function decodeUniverse(code) {
+  if (typeof code !== "string" || code.length < 8 || code.length > 128) return null;
+  let bytes;
+  try { bytes = base64UrlToBytes(code); } catch (err) { return null; }
+  const br = new BitReader(bytes);
+  const values = [];
+  for (let i = 0; i < K * K; i++) {
+    const q = br.read(7);
+    if (q < 0) return null;
+    values.push((q / 127) * 2 - 1);
+  }
+  const fi = br.read(5);
+  const fo = br.read(5);
+  const tr = br.read(6);
+  if (fi < 0 || fo < 0 || tr < 0) return null;
+  return {
+    values,
+    friction: Math.min(0.94, Math.max(0.70, 0.70 + fi * 0.01)),
+    forceScale: Math.min(1.60, Math.max(0.30, 0.30 + fo * 0.05)),
+    trailAlpha: Math.min(0.45, Math.max(0.04, 0.04 + tr * 0.01))
+  };
+}
+
+function syncSliders() {
+  document.getElementById("slTrail").value = trailAlpha.toFixed(2);
+  document.getElementById("valTrail").textContent = trailAlpha.toFixed(2);
+  document.getElementById("slFric").value = friction.toFixed(2);
+  document.getElementById("valFric").textContent = friction.toFixed(2);
+  document.getElementById("slForce").value = forceScale.toFixed(2);
+  document.getElementById("valForce").textContent = forceScale.toFixed(2);
+}
+
+function applyUniverse(u) {
+  for (let i = 0; i < K; i++) {
+    for (let j = 0; j < K; j++) {
+      matrix[i][j] = u.values[i * K + j];
+    }
+  }
+  friction = u.friction;
+  forceScale = u.forceScale;
+  trailAlpha = u.trailAlpha;
+  activePreset = -1;
+  document.querySelectorAll(".preset-btn").forEach(el => el.classList.remove("active"));
+  document.getElementById("presetNote").textContent = "Shared universe loaded from link - tweak it, then share again.";
+  syncSliders();
+  renderMatrixUI();
+  respawn();
+}
+
+function fallbackCopy(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (err) {
+    return false;
+  }
+}
+
+// Resolves true/false fast; never hangs on a clipboard prompt that never settles.
+function copyText(text) {
+  const clip = (navigator.clipboard && window.isSecureContext)
+    ? navigator.clipboard.writeText(text).then(() => true, () => false)
+    : Promise.resolve(false);
+  const timeout = new Promise(resolve => setTimeout(() => resolve("timeout"), 600));
+  return Promise.race([clip, timeout]).then(result => {
+    if (result === true) return true;
+    return fallbackCopy(text);
+  });
+}
+
+function shareUniverse() {
+  const code = encodeUniverse();
+  const url = location.href.split("#")[0] + "#u=" + code;
+  try {
+    history.replaceState(null, "", "#u=" + code);
+  } catch (err) {
+    location.hash = "u=" + code;
+  }
+  const op = ++activity;
+  copyText(url).then(ok => {
+    if (op !== activity) return;
+    toast(ok ? "Universe link copied" : "Link is in the address bar");
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * Generative ambient sonification (Web Audio only)
+ * ------------------------------------------------------------------ */
+
+const SCALE = [146.83, 174.61, 220.00, 261.63, 329.63, 392.00]; // D3 F3 A3 C4 E4 G4
+const VOICE_DETUNE = [0, 0.004, -0.005, 0.006, -0.003, 0.005];
+
+let soundOn = false;
+let audioReady = false;
+let actx = null;
+let aOut = null;
+let aTone = null;
+const aVoices = [];
+let lastAudioUpdate = 0;
+
+function makeImpulse(seconds, decay) {
+  const rate = actx.sampleRate;
+  const len = Math.max(1, Math.floor(rate * seconds));
+  const buf = actx.createBuffer(2, len, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+    }
+  }
+  return buf;
+}
+
+function initAudio() {
+  if (audioReady) return true;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return false;
+  try { actx = new AC(); } catch (err) { return false; }
+
+  aOut = actx.createGain();
+  aOut.gain.value = 0;
+
+  const limiter = actx.createDynamicsCompressor();
+  limiter.threshold.value = -16;
+  limiter.knee.value = 18;
+  limiter.ratio.value = 3.5;
+  limiter.attack.value = 0.008;
+  limiter.release.value = 0.35;
+
+  aOut.connect(limiter);
+  limiter.connect(actx.destination);
+
+  aTone = actx.createBiquadFilter();
+  aTone.type = "lowpass";
+  aTone.frequency.value = 1400;
+  aTone.Q.value = 0.4;
+  aTone.connect(aOut);
+
+  // Feedback delay for space
+  const delay = actx.createDelay(1.2);
+  delay.delayTime.value = 0.37;
+  const feedback = actx.createGain();
+  feedback.gain.value = 0.32;
+  const delayTone = actx.createBiquadFilter();
+  delayTone.type = "lowpass";
+  delayTone.frequency.value = 1800;
+  const delaySend = actx.createGain();
+  delaySend.gain.value = 0.24;
+  const delayWet = actx.createGain();
+  delayWet.gain.value = 0.22;
+
+  aTone.connect(delaySend);
+  delaySend.connect(delay);
+  delay.connect(delayTone);
+  delayTone.connect(feedback);
+  feedback.connect(delay);
+  delayTone.connect(delayWet);
+  delayWet.connect(aOut);
+
+  // Small synthetic reverb
+  const convolver = actx.createConvolver();
+  convolver.buffer = makeImpulse(2.6, 2.4);
+  const revSend = actx.createGain();
+  revSend.gain.value = 0.30;
+  const revWet = actx.createGain();
+  revWet.gain.value = 0.38;
+  aTone.connect(revSend);
+  revSend.connect(convolver);
+  convolver.connect(revWet);
+  revWet.connect(aOut);
+
+  for (let k = 0; k < K; k++) {
+    const gain = actx.createGain();
+    gain.gain.value = 0;
+
+    const filter = actx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 800;
+    filter.Q.value = 0.7;
+    filter.connect(gain);
+    gain.connect(aTone);
+
+    const osc1 = actx.createOscillator();
+    osc1.type = "sine";
+    osc1.frequency.value = SCALE[k];
+    osc1.connect(filter);
+
+    const osc2 = actx.createOscillator();
+    osc2.type = "triangle";
+    osc2.frequency.value = SCALE[k];
+    osc2.detune.value = VOICE_DETUNE[k] * 100;
+    const sub = actx.createGain();
+    sub.gain.value = 0.22;
+    osc2.connect(sub);
+    sub.connect(filter);
+
+    osc1.start();
+    osc2.start();
+    aVoices.push({ osc1, osc2, filter, gain });
+  }
+
+  audioReady = true;
+  return true;
+}
+
+function fadeAudio(target, seconds) {
+  if (!audioReady) return;
+  const now = actx.currentTime;
+  aOut.gain.cancelScheduledValues(now);
+  aOut.gain.setValueAtTime(aOut.gain.value, now);
+  aOut.gain.linearRampToValueAtTime(target, now + seconds);
+}
+
+function syncAudio() {
+  if (!audioReady) return;
+  if (actx.state === "suspended") actx.resume();
+  const active = soundOn && !paused;
+  fadeAudio(active ? 0.9 : 0, active ? 0.9 : 0.45);
+}
+
+function setSound(on) {
+  if (on) {
+    if (!audioReady && !initAudio()) {
+      toast("Audio is unavailable here");
+      return;
+    }
+    soundOn = true;
+    syncAudio();
+  } else {
+    soundOn = false;
+    if (audioReady) fadeAudio(0, 0.5);
+  }
+  const btn = document.getElementById("btnSound");
+  btn.classList.toggle("active", soundOn);
+  btn.setAttribute("aria-pressed", soundOn ? "true" : "false");
+}
+
+function updateAudio(now) {
+  if (!audioReady || !soundOn || paused) return;
+  if (now - lastAudioUpdate < 55) return;
+  lastAudioUpdate = now;
+  const t = actx.currentTime;
+  for (let k = 0; k < K; k++) {
+    const e = speciesEnergy[k];
+    const norm = e / (e + 0.02);
+    const v = aVoices[k];
+    v.gain.gain.setTargetAtTime(0.010 + norm * 0.060, t, 0.22);
+    v.filter.frequency.setTargetAtTime(420 + norm * 2100, t, 0.30);
+    v.osc2.detune.setTargetAtTime(VOICE_DETUNE[k] * 100 + (norm - 0.5) * 8, t, 0.35);
+    v.osc1.detune.setTargetAtTime((norm - 0.5) * 4, t, 0.35);
+  }
+  const mNorm = meanEnergy / (meanEnergy + 0.02);
+  aTone.frequency.setTargetAtTime(900 + mNorm * 1500, t, 0.5);
+}
+
+/* ------------------------------------------------------------------ *
+ * Telemetry badge + sparkline
+ * ------------------------------------------------------------------ */
+
+const SPARK_W = 70;
+const SPARK_H = 18;
+const sparkCanvas = document.getElementById("spark");
+const sctx = sparkCanvas.getContext("2d");
+sparkCanvas.width = SPARK_W * 2;
+sparkCanvas.height = SPARK_H * 2;
+sctx.setTransform(2, 0, 0, 2, 0, 0);
+
+function drawSpark() {
+  sctx.clearRect(0, 0, SPARK_W, SPARK_H);
+  const n = energyHistory.length;
+  if (n === 0) return;
+  let max = 0;
+  for (let i = 0; i < n; i++) if (energyHistory[i] > max) max = energyHistory[i];
+  const scale = max > 1e-6 ? 1 / max : 0;
+  if (n === 1) {
+    const y = SPARK_H - 1 - energyHistory[0] * scale * (SPARK_H - 3);
+    sctx.fillStyle = "rgba(56, 224, 199, 0.85)";
+    sctx.fillRect(SPARK_W - 2, Math.max(0, Math.min(SPARK_H - 2, y - 1)), 2, 2);
+    return;
+  }
+  sctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * (SPARK_W - 1);
+    const y = SPARK_H - 1 - energyHistory[i] * scale * (SPARK_H - 3);
+    if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+  }
+  sctx.strokeStyle = "rgba(56, 224, 199, 0.85)";
+  sctx.lineWidth = 1;
+  sctx.lineJoin = "round";
+  sctx.stroke();
+}
+
+function recordEnergy(value) {
+  energyHistory.push(value);
+  while (energyHistory.length > ENERGY_POINTS) energyHistory.shift();
+  drawSpark();
+}
+
+/* ------------------------------------------------------------------ *
+ * Toast, snapshot, HUD, shortcuts
+ * ------------------------------------------------------------------ */
+
+let toastTimer = 0;
+let activity = 0;
+function toast(message) {
+  activity++;
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
+}
+
+function slugify(text) {
+  return String(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "universe";
+}
+
+function snapshot() {
+  const base = activePreset >= 0 && PRESETS[activePreset] ? PRESETS[activePreset].name : "custom-universe";
+  const filename = "edge-of-chaos-" + slugify(base) + ".png";
+  const a = document.createElement("a");
+  a.href = canvas.toDataURL("image/png");
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  toast("Snapshot saved");
+}
+
+function setHudVisible(visible) {
+  document.getElementById("hud").classList.toggle("collapsed", !visible);
+  document.getElementById("openHud").classList.toggle("visible", !visible);
+}
+
+function setPaused(value) {
+  paused = value;
+  document.getElementById("btnPause").textContent = paused ? "Resume" : "Pause";
+  if (audioReady) syncAudio();
+}
+
 let frames = 0, lastT = performance.now();
 function loop(now) {
   if (!paused) {
     step();
     draw();
+    frames++;
+    updateAudio(now);
   }
-  frames++;
-  if (now - lastT > 600) {
-    const fps = Math.round(frames * 1000 / (now - lastT));
-    document.getElementById("stats").textContent = `${N} particles · ${fps} fps`;
+  if (now - lastT > 500) {
+    const fps = frames > 0 ? Math.round(frames * 1000 / (now - lastT)) : 0;
+    const rate = paused ? "paused" : fps + " fps";
+    document.getElementById("statText").textContent =
+      `${N} particles · ${rate} · ${meanEnergy.toFixed(3)} energy`;
+    recordEnergy(meanEnergy);
     frames = 0;
     lastT = now;
   }
@@ -537,10 +1040,10 @@ function loop(now) {
 document.getElementById("btnMutate").onclick = mutateMatrix;
 document.getElementById("btnRandom").onclick = randomMatrix;
 document.getElementById("btnReset").onclick = respawn;
-document.getElementById("btnPause").onclick = (e) => {
-  paused = !paused;
-  e.target.textContent = paused ? "Resume" : "Pause";
-};
+document.getElementById("btnPause").onclick = () => setPaused(!paused);
+document.getElementById("btnShare").onclick = shareUniverse;
+document.getElementById("btnSound").onclick = () => setSound(!soundOn);
+document.getElementById("btnSnap").onclick = snapshot;
 document.getElementById("slTrail").oninput = (e) => {
   trailAlpha = parseFloat(e.target.value);
   document.getElementById("valTrail").textContent = trailAlpha.toFixed(2);
@@ -553,17 +1056,45 @@ document.getElementById("slForce").oninput = (e) => {
   forceScale = parseFloat(e.target.value);
   document.getElementById("valForce").textContent = forceScale.toFixed(2);
 };
-document.getElementById("closeHud").onclick = () => {
-  document.getElementById("hud").classList.add("collapsed");
-  document.getElementById("openHud").classList.add("visible");
-};
-document.getElementById("openHud").onclick = () => {
-  document.getElementById("hud").classList.remove("collapsed");
-  document.getElementById("openHud").classList.remove("visible");
-};
+document.getElementById("closeHud").onclick = () => setHudVisible(false);
+document.getElementById("openHud").onclick = () => setHudVisible(true);
+
+window.addEventListener("keydown", (e) => {
+  const t = e.target;
+  const tag = t && t.tagName ? t.tagName : "";
+  if (t && (t.isContentEditable || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT")) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+  const key = e.key;
+  if (key === " " || key === "Spacebar") {
+    e.preventDefault();
+    if (!e.repeat) setPaused(!paused);
+  } else if (key === "m" || key === "M") {
+    if (!e.repeat) mutateMatrix();
+  } else if (key === "r" || key === "R") {
+    if (!e.repeat) respawn();
+  } else if (key === "h" || key === "H") {
+    if (!e.repeat) setHudVisible(document.getElementById("hud").classList.contains("collapsed"));
+  } else if (key === "s" || key === "S") {
+    if (!e.repeat) setSound(!soundOn);
+  } else if (key >= "1" && key <= "9") {
+    if (!e.repeat) loadPreset(parseInt(key, 10) - 1);
+  }
+});
 
 buildPresetsUI();
-if (PRESETS.length) loadPreset(0); else randomMatrix();
+let restored = false;
+if (location.hash.indexOf("#u=") === 0) {
+  const u = decodeUniverse(location.hash.slice(3));
+  if (u) {
+    applyUniverse(u);
+    restored = true;
+  }
+}
+if (!restored) {
+  if (PRESETS.length) loadPreset(0); else randomMatrix();
+}
+syncSliders();
 requestAnimationFrame(loop);
 </script>
 </body>
