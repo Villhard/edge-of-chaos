@@ -12,9 +12,13 @@ In standard Particle Life, a 2D universe of 6 particle species is governed by an
 
 This project expands those edges of chaos along four axes:
 
-1. **Extended Physics (`sim.c` & `index.html`)**
+1. **Extended Particle Interactions (`sim.c` & `index.html`)**
    - **Transverse chiral spin (`chi[6]`)**: adds a per-species perpendicular force $\chi_a H(q)(-u_y, u_x)$, unlocking spinning pairs, spiral galaxies, and counter-rotating turbines.
    - **Cyclic contact reactions (`lambda`)**: particles within $0.5\,R_{\max}$ probabilistically convert to the next species $(a+1)\bmod 6$, producing traveling color waves and reaction-diffusion rings on top of living clusters.
+   - **Temporary valence-limited elastic springs (`spring`)**: mutually attracting particles within capture distance form up to 400 damped elastic bonds (valence `<= 2`, lifetime 1.5-4 s) that stretch into chains, loops, and snap back when overextended.
+   - **Selective velocity alignment (`align`)**: order-independent double-buffered flocking where each species aligns with its own kind (`1.0`) and the next species in the cycle (`0.35`), turning swirls into coherent shoals and counter-flowing lanes.
+   - **Swarmalator firefly phases (`phase`)**: Kuramoto phase-coupled oscillators with Sakaguchi lag modulate pairwise attraction `aij * (1 + PJ * cos(Δθ))` and emit sharp bioluminescent flashes `(0.5 + 0.5*cos θ)^8` as phase waves sweep across clusters.
+   - **Quorum-gated colony breathing (`quorum`)**: smoothed local autoinducer density with hysteresis (`qOn`/`qOff`) and neighbor relay flips dense colonies into an inverted-adhesion/spinning phenotype with subtle colonial rings, making clusters self-limit, breathe, and bud.
 2. **Visual Biomes & Organic Canvas Rendering (`index.html`)**
    - **6 curated biome palettes** (*Abyssal*, *Dark-field*, *Thermal*, *Ink & Gold*, *Herbarium*, *Aurora*) with gamma-space color interpolation, per-biome trail exposure, and glow intensity.
    - **Zero-WebGL organic cues**: species-weighted particle radii modulated by adaptive velocity energy, additive bioluminescent halos (`lighter`, no `shadowBlur`), and selective bond filaments collected for free inside the neighbor loop.

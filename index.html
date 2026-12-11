@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Edge of Chaos</title>
-<meta name="description" content="Autonomous 2D Particle Life terrarium drifting endlessly across evolved chiral, vesicular, and reactive universes at the edge of chaos.">
+<meta name="description" content="Autonomous 2D Particle Life terrarium with chiral spin, temporary elastic springs, velocity flocking, Kuramoto firefly phases, quorum breathing, and cyclic reactions.">
 <meta property="og:title" content="Edge of Chaos">
-<meta property="og:description" content="Twelve self-organizing ecosystems with chiral spin, cyclic reactions, shifting visual biomes, and autonomous homeostasis.">
+<meta property="og:description" content="Twelve self-organizing ecosystems with 6 particle interaction channels, shifting visual biomes, and autonomous homeostasis.">
 <meta property="og:image" content="https://villhard.github.io/edge-of-chaos/atlas.png">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -110,53 +110,67 @@ const PALETTES = [
 const WORLDS = [
   {
     name: "Diatoma Cosmica",
+    quorum: 0.35,
     matrix: [[0.340,0.000,-0.874,0.571,-0.292,0.000],[0.350,0.658,0.928,-0.482,-0.409,-0.866],[-0.074,-0.987,0.889,-0.694,0.000,-0.502],[0.414,-0.748,0.815,0.631,0.210,0.000],[0.000,0.000,-0.835,0.000,0.809,0.000],[0.570,0.306,-0.536,-0.564,0.000,0.796]]
   },
   {
     name: "Trilobita Glider",
+    align: 0.18,
     matrix: [[0.547,0.221,-0.419,0.000,0.000,-0.418],[0.000,0.694,0.646,0.392,0.000,0.000],[-0.358,-0.915,0.861,-0.811,-0.386,-0.648],[0.000,0.044,0.392,0.515,0.871,-0.390],[0.561,-0.593,0.000,-0.838,0.515,-0.680],[-0.874,-0.851,-0.593,-0.547,0.825,0.349]]
   },
   {
     name: "Ciliata Violacea",
+    phase: [0.38, 0.08, 1.15],
     matrix: [[0.000,0.569,0.000,-0.558,-0.958,0.000],[0.000,0.752,0.793,-0.738,0.972,0.000],[0.000,0.950,-0.892,-0.548,0.000,0.862],[0.659,-0.854,0.000,0.887,0.000,0.000],[0.352,0.888,-0.732,0.534,-0.605,0.662],[-0.879,0.000,0.000,-0.707,-0.730,0.636]]
   },
   {
     name: "Medusa Abyssalis",
+    spring: 0.65,
     matrix: [[0.776,0.972,0.322,-0.116,0.184,-0.302],[-0.877,0.326,0.636,0.074,-0.069,-0.136],[-0.547,-0.626,0.339,0.559,0.519,0.395],[-0.226,0.068,-0.512,0.599,0.719,0.322],[0.375,0.178,0.314,-0.787,0.648,0.901],[0.813,-0.503,0.052,-0.494,-0.806,0.553]]
   },
   {
     name: "Serpens Aleatoria",
+    align: 0.16,
+    spring: 0.35,
     matrix: [[-0.774,-0.119,-0.639,-0.699,-0.928,0.880],[-0.401,-0.945,0.420,0.868,-0.664,0.135],[0.475,-0.429,0.705,-0.524,0.653,-0.714],[-0.954,-0.773,0.908,-0.538,0.350,-0.421],[-0.411,-0.841,-0.925,0.866,0.870,0.601],[0.666,0.717,0.473,-0.476,0.272,0.932]]
   },
   {
     name: "Vermis Striata",
+    spring: 0.72,
     matrix: [[-0.835,0.000,-0.917,-0.658,0.975,0.000],[0.355,-0.619,0.000,0.000,0.000,-0.772],[0.000,0.000,-0.540,0.000,0.703,0.000],[0.987,0.000,0.381,0.777,0.886,0.000],[-0.738,0.000,0.884,-0.682,0.000,0.000],[0.762,0.571,0.000,-0.376,0.000,0.961]]
   },
   {
     name: "Corallium Micra",
+    phase: [0.42, 0.10, 0.25],
     matrix: [[-0.860,-0.921,0.000,0.000,-0.843,0.000],[0.000,0.000,0.664,-0.797,0.073,0.984],[-0.912,0.000,-0.747,-0.886,-0.567,0.000],[0.000,0.000,0.445,-0.799,0.000,-0.767],[-0.863,-0.624,0.000,0.000,-0.568,-0.628],[0.000,0.000,0.425,0.818,-0.364,-0.383]]
   },
   {
     name: "Lotus Annulatus",
+    quorum: 0.65,
     matrix: [[-0.624,-0.935,-0.395,-0.097,-0.579,0.536],[0.237,-0.334,0.554,0.218,-0.191,-0.856],[0.780,0.616,0.514,0.900,0.000,-0.365],[0.663,-0.765,0.367,-0.633,-0.551,0.633],[-0.559,0.061,0.531,0.522,0.612,0.883],[0.710,0.262,0.583,0.247,-0.538,-0.204]]
   },
   {
     name: "Mandibula Apex",
+    align: 0.22,
     matrix: [[-0.021,-0.573,0.880,-0.849,0.000,-0.115],[0.601,0.457,-0.429,0.000,-0.793,-0.957],[0.000,-0.788,0.000,0.776,-0.118,-1.000],[0.000,-0.842,0.610,-0.919,0.501,0.110],[-0.119,0.104,0.349,-0.682,0.055,-0.600],[0.524,0.420,-0.517,-0.515,0.527,0.000]]
   },
   {
     name: "Turbina Spiralis",
+    align: 0.12,
     chi: [0.155,0.142,0.193,0.163,0.178,0.158],
     matrix: [[0.430,0.685,0.000,0.000,0.000,-0.615],[-0.570,0.564,0.769,0.000,0.000,0.000],[0.000,-0.684,0.550,0.548,0.000,0.000],[0.000,0.000,-0.432,0.415,0.629,0.000],[0.000,0.000,0.000,-0.474,0.695,0.602],[0.796,0.000,0.000,0.000,-0.541,0.373]]
   },
   {
     name: "Chroma Unda",
     lambda: 0.0298,
+    phase: [0.25, 0.07, 1.30],
     chi: [0.048,0.009,0.078,-0.099,0.134,0.086],
     matrix: [[0.455,0.553,-0.308,0.055,0.036,-0.544],[-0.630,0.813,0.364,-0.114,-0.278,0.239],[0.145,-0.373,0.449,0.756,0.332,-0.052],[-0.164,0.258,-0.529,0.330,0.680,-0.221],[-0.348,-0.188,0.088,-0.206,0.816,0.452],[0.399,0.088,-0.012,0.190,-0.374,0.715]]
   },
   {
     name: "Vesicula Duplex",
+    quorum: 0.55,
+    spring: 0.45,
     chi: [0.000,0.237,0.000,-0.166,0.000,0.000],
     matrix: [[0.865,-0.123,0.000,0.000,0.000,0.000],[0.809,-0.349,0.000,0.000,0.000,0.000],[0.000,0.000,0.885,0.000,0.000,0.000],[0.000,0.000,0.519,-0.540,0.000,0.000],[0.471,0.000,0.417,0.000,0.342,0.000],[-0.029,0.000,0.085,0.000,0.000,0.099]]
   }
@@ -233,16 +247,55 @@ function resize() {
 window.addEventListener("resize", resize);
 resize();
 
+// Core particle buffers (double-buffered velocities for order-independent alignment)
 const px = new Float32Array(N);
 const py = new Float32Array(N);
 const vx = new Float32Array(N);
 const vy = new Float32Array(N);
+const vxNext = new Float32Array(N);
+const vyNext = new Float32Array(N);
 const spd = new Float32Array(N);
 const kind = new Uint8Array(N);
 const nextKind = new Uint8Array(N);
 const head = new Int32Array(GRID * GRID);
 const next = new Int32Array(N);
 
+// Channel 1: Temporary valence-limited elastic springs (max 400 edges, degree <= 2)
+const MAX_SPRINGS = 400;
+const spA = new Int32Array(MAX_SPRINGS);
+const spB = new Int32Array(MAX_SPRINGS);
+const spL = new Float32Array(MAX_SPRINGS);
+const spAge = new Uint16Array(MAX_SPRINGS);
+const spTtl = new Uint16Array(MAX_SPRINGS);
+let spCount = 0;
+const spDeg = new Uint8Array(N);
+const spNb0 = new Int32Array(N);
+const spNb1 = new Int32Array(N);
+const spCand = new Int32Array(N);
+const spCandD2 = new Float32Array(N);
+const spFx = new Float32Array(N);
+const spFy = new Float32Array(N);
+
+// Channel 2: Selective velocity alignment (flocking)
+let alignG = 0;
+
+// Channel 3: Swarmalator phase-coupled fireflies (Kuramoto + Sakaguchi lag)
+const th = new Float32Array(N);
+const cth = new Float32Array(N);
+const sth = new Float32Array(N);
+const flash = new Float32Array(N);
+const omK = Float32Array.from([0.058, 0.066, 0.074, 0.082, 0.090, 0.098]);
+let PJ = 0, PK = 0, PA = 0;
+
+// Channel 4: Quorum-gated phenotype & density-driven colony breathing
+const aiA = new Float32Array(N);
+const aiPrev = new Float32Array(N);
+const qs = new Uint8Array(N);
+const qGlow = new Float32Array(N);
+let quorumG = 0;
+let qOn = 2.25, qOff = 1.25;
+
+// Visual bond segments
 const KIND_R = [1.0, 0.86, 1.14, 0.90, 1.06, 0.82];
 const MAX_BONDS = 400;
 const bondPts = new Float32Array(MAX_BONDS * 4);
@@ -252,11 +305,13 @@ let speedRef = 0.004;
 const cloneMatrix = (m) => m.map((row) => Float32Array.from(row));
 const zeroM = () => Array.from({ length: K }, () => new Float32Array(K));
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const smoothstep = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
 
 let base = zeroM();
 let matrix = zeroM();
 const chiVec = new Float32Array(K);
 let convLambda = 0;
+let springG = 0;
 
 // Autonomous choreographer state (telemetry, homeostasis, climate, succession)
 const VREF = 0.85 * DT / (1 - 0.84);
@@ -282,11 +337,12 @@ function dispersion(a, o, n) {
 const cellIdx = (x, y, g) => Math.min(g - 1, (y * g) | 0) * g + Math.min(g - 1, (x * g) | 0);
 
 function sense() {
-  let v2 = 0;
+  let v2 = 0, qSum = 0;
   occ.fill(0);
   for (let i = 0; i < N; i++) {
     v2 += vx[i] * vx[i] + vy[i] * vy[i];
     occ[cellIdx(px[i], py[i], OG)]++;
+    qSum += qs[i];
   }
   T.v += (Math.sqrt(v2 / N) / VREF - T.v) * 0.05;
   T.D += (dispersion(occ, 0, OG * OG) - T.D) * 0.05;
@@ -302,6 +358,14 @@ function sense() {
     occK.fill(0);
     for (let i = 0; i < N; i++) occK[kind[i] * KG * KG + cellIdx(px[i], py[i], KG)]++;
     for (let k = 0; k < K; k++) T.Dk[k] = dispersion(occK, k * KG * KG, KG * KG);
+
+    // Self-calibrate quorum threshold so colonies stay in the 15-50% breathing window
+    if (quorumG > 0.05) {
+      const fQ = qSum / N;
+      if (fQ > 0.65) qOn = Math.min(3.4, qOn + 0.08);
+      else if (fQ < 0.08) qOn = Math.max(1.5, qOn - 0.06);
+      qOff = qOn * 0.56;
+    }
   }
   T.regime = T.nov < 0.05 && T.v < 0.15 ? "crystal" : T.v > 1.25 ? "boil" : T.D < 1.55 ? "gas" : "alive";
   pulse.a *= 0.95;
@@ -397,6 +461,30 @@ function mutateCopy(m, strength) {
   return out;
 }
 
+function makeWorldState(w, idx, mutateStrength) {
+  const chi = w.chi ? Float32Array.from(w.chi) : new Float32Array(K);
+  if (!w.chi && mutateStrength > 0 && Math.random() < 0.25) {
+    for (let k = 0; k < K; k++) chi[k] = (Math.random() * 2 - 1) * 0.12;
+  }
+  const ph = w.phase ? [w.phase[0], w.phase[1], w.phase[2]] : [0, 0, 0];
+  if (!w.phase && mutateStrength > 0 && Math.random() < 0.22) {
+    ph[0] = 0.28 + Math.random() * 0.18;
+    ph[1] = 0.06 + Math.random() * 0.05;
+    ph[2] = Math.random() < 0.5 ? 0.2 : 1.2;
+  }
+  return {
+    idx,
+    name: w.name,
+    matrix: mutateStrength > 0 ? mutateCopy(w.matrix, mutateStrength) : cloneMatrix(w.matrix),
+    chi,
+    lambda: w.lambda || 0,
+    spring: w.spring || 0,
+    align: w.align || 0,
+    phase: ph,
+    quorum: w.quorum || 0,
+  };
+}
+
 function pickNextTarget(avoidIdx) {
   const avoidPal = avoidIdx >= 0 ? paletteFor(WORLDS[avoidIdx]) : -1;
   let idx = -1;
@@ -417,19 +505,7 @@ function pickNextTarget(avoidIdx) {
   }
   recentWorlds.push(idx);
   if (recentWorlds.length > 3) recentWorlds.shift();
-
-  const w = WORLDS[idx];
-  const chi = w.chi ? Float32Array.from(w.chi) : new Float32Array(K);
-  if (!w.chi && Math.random() < 0.25) {
-    for (let k = 0; k < K; k++) chi[k] = (Math.random() * 2 - 1) * 0.12;
-  }
-  return {
-    idx,
-    name: w.name,
-    matrix: mutateCopy(w.matrix, 0.13),
-    chi,
-    lambda: w.lambda || 0,
-  };
+  return makeWorldState(WORLDS[idx], idx, 0.13);
 }
 
 let srcWorld = null;
@@ -453,7 +529,26 @@ function setProgress(t) {
   document.getElementById("progress").style.transform = `scaleX(${p})`;
 }
 
+function applyWorldScalars(w) {
+  for (let i = 0; i < K; i++) base[i].set(w.matrix[i]);
+  chiVec.set(w.chi);
+  convLambda = w.lambda;
+  springG = w.spring;
+  alignG = w.align;
+  PJ = w.phase[0];
+  PK = w.phase[1];
+  PA = w.phase[2];
+  quorumG = w.quorum;
+}
+
 function respawn() {
+  spCount = 0;
+  spDeg.fill(0);
+  spNb0.fill(-1);
+  spNb1.fill(-1);
+  aiA.fill(0);
+  qs.fill(0);
+  qGlow.fill(0);
   for (let i = 0; i < N; i++) {
     px[i] = Math.random();
     py[i] = Math.random();
@@ -461,22 +556,16 @@ function respawn() {
     vy[i] = 0;
     kind[i] = i % K;
     nextKind[i] = kind[i];
+    th[i] = Math.random() * Math.PI * 2 - Math.PI;
   }
   ctx.fillStyle = rgba(bgRGB);
   ctx.fillRect(0, 0, W, H);
 }
 
-function startFrom(name, m, chi, lam, idx, holdMs) {
-  srcWorld = {
-    idx, name,
-    matrix: cloneMatrix(m),
-    chi: chi ? Float32Array.from(chi) : new Float32Array(K),
-    lambda: lam || 0,
-  };
-  for (let i = 0; i < K; i++) base[i].set(srcWorld.matrix[i]);
-  chiVec.set(srcWorld.chi);
-  convLambda = srcWorld.lambda;
-  dstWorld = pickNextTarget(idx);
+function startFrom(state, holdMs) {
+  srcWorld = state;
+  applyWorldScalars(srcWorld);
+  dstWorld = pickNextTarget(srcWorld.idx);
   srcPal = paletteFor(srcWorld);
   dstPal = paletteFor(dstWorld);
   mixPalette(0);
@@ -484,16 +573,22 @@ function startFrom(name, m, chi, lam, idx, holdMs) {
   holdRemaining = holdMs;
   beginSuccession();
   setProgress(0);
-  setStatus(name);
+  setStatus(srcWorld.name);
 }
 
 function nudgeMutation() {
   const m = mutateCopy(base, 0.24);
   const chi = new Float32Array(K);
   for (let k = 0; k < K; k++) chi[k] = clamp(chiVec[k] + (Math.random() * 2 - 1) * 0.12, -0.25, 0.25);
-  srcWorld = { idx: -1, name: "Mutant", matrix: m, chi, lambda: convLambda };
-  for (let i = 0; i < K; i++) base[i].set(m[i]);
-  chiVec.set(chi);
+  srcWorld = {
+    idx: -1, name: "Mutant", matrix: m, chi,
+    lambda: convLambda,
+    spring: clamp(springG + (Math.random() * 2 - 1) * 0.25, 0, 0.85),
+    align: clamp(alignG + (Math.random() * 2 - 1) * 0.08, 0, 0.28),
+    phase: [PJ, PK, PA],
+    quorum: clamp(quorumG + (Math.random() * 2 - 1) * 0.25, 0, 0.8),
+  };
+  applyWorldScalars(srcWorld);
   dstWorld = pickNextTarget(dstWorld ? dstWorld.idx : -1);
   srcPal = dstPal;
   dstPal = paletteFor(dstWorld);
@@ -521,9 +616,7 @@ function stepDrift(now) {
 
   if (driftT >= 1) {
     srcWorld = dstWorld;
-    for (let i = 0; i < K; i++) base[i].set(srcWorld.matrix[i]);
-    chiVec.set(srcWorld.chi);
-    convLambda = srcWorld.lambda;
+    applyWorldScalars(srcWorld);
     srcPal = dstPal;
     dstWorld = pickNextTarget(srcWorld.idx);
     dstPal = paletteFor(dstWorld);
@@ -549,6 +642,12 @@ function stepDrift(now) {
   const s = 0.5 - 0.5 * Math.cos(Math.PI * driftT);
   for (let k = 0; k < K; k++) chiVec[k] = srcWorld.chi[k] * (1 - s) + dstWorld.chi[k] * s;
   convLambda = srcWorld.lambda * (1 - s) + dstWorld.lambda * s;
+  springG = srcWorld.spring * (1 - s) + dstWorld.spring * s;
+  alignG = srcWorld.align * (1 - s) + dstWorld.align * s;
+  PJ = srcWorld.phase[0] * (1 - s) + dstWorld.phase[0] * s;
+  PK = srcWorld.phase[1] * (1 - s) + dstWorld.phase[1] * s;
+  PA = srcWorld.phase[2] * (1 - s) + dstWorld.phase[2] * s;
+  quorumG = srcWorld.quorum * (1 - s) + dstWorld.quorum * s;
   C.storm = C.amp * (C.quench ? 2.2 * Math.min(1, 6 * driftT) * Math.exp(-5 * driftT) : Math.sin(Math.PI * driftT) ** 2);
 
   mixPalette(s);
@@ -558,19 +657,19 @@ function stepDrift(now) {
   }
 }
 
-// Compact URL hash encoding: 36 bytes base + 6 bytes chi + 1 byte lambda (backward compatible with 36-byte links)
+// Compact URL hash encoding: 36 base + 6 chi + 1 lambda + 4 interaction channels (backward compatible with 36 & 43 byte links)
 function encodeState() {
-  const bytes = new Uint8Array(K * K + K + 1);
+  const bytes = new Uint8Array(K * K + K + 5);
   let idx = 0;
   for (let i = 0; i < K; i++) {
-    for (let j = 0; j < K; j++) {
-      bytes[idx++] = Math.round((clamp(base[i][j], -1, 1) + 1) * 127.5);
-    }
+    for (let j = 0; j < K; j++) bytes[idx++] = Math.round((clamp(base[i][j], -1, 1) + 1) * 127.5);
   }
-  for (let k = 0; k < K; k++) {
-    bytes[idx++] = Math.round((clamp(chiVec[k] / 0.3, -1, 1) + 1) * 127.5);
-  }
+  for (let k = 0; k < K; k++) bytes[idx++] = Math.round((clamp(chiVec[k] / 0.3, -1, 1) + 1) * 127.5);
   bytes[idx++] = Math.round(clamp(convLambda / 0.1, 0, 1) * 255);
+  bytes[idx++] = Math.round(clamp(springG, 0, 1) * 255);
+  bytes[idx++] = Math.round(clamp(alignG / 0.35, 0, 1) * 255);
+  bytes[idx++] = Math.round(clamp(quorumG, 0, 1) * 255);
+  bytes[idx++] = Math.round(clamp(PJ / 0.6, 0, 1) * 255);
   let bin = "";
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -581,19 +680,28 @@ function decodeState(code) {
     let b64 = code.replace(/-/g, "+").replace(/_/g, "/");
     while (b64.length % 4) b64 += "=";
     const bin = atob(b64);
-    if (bin.length !== K * K && bin.length !== K * K + K + 1) return null;
+    const len = bin.length;
+    if (len !== 36 && len !== 43 && len !== 47) return null;
     const m = zeroM();
     let idx = 0;
-    for (let i = 0; i < K; i++) {
-      for (let j = 0; j < K; j++) m[i][j] = (bin.charCodeAt(idx++) / 127.5) - 1;
-    }
+    for (let i = 0; i < K; i++) for (let j = 0; j < K; j++) m[i][j] = (bin.charCodeAt(idx++) / 127.5) - 1;
     const chi = new Float32Array(K);
-    let lam = 0;
-    if (bin.length === K * K + K + 1) {
+    let lam = 0, sp = 0, al = 0, qm = 0, pj = 0;
+    if (len >= 43) {
       for (let k = 0; k < K; k++) chi[k] = ((bin.charCodeAt(idx++) / 127.5) - 1) * 0.3;
       lam = (bin.charCodeAt(idx++) / 255) * 0.1;
     }
-    return { matrix: m, chi, lambda: lam };
+    if (len === 47) {
+      sp = bin.charCodeAt(idx++) / 255;
+      al = (bin.charCodeAt(idx++) / 255) * 0.35;
+      qm = bin.charCodeAt(idx++) / 255;
+      pj = (bin.charCodeAt(idx++) / 255) * 0.6;
+    }
+    return {
+      idx: -1, name: "Shared Moment", matrix: m, chi, lambda: lam,
+      spring: sp, align: al, quorum: qm,
+      phase: pj > 0.01 ? [pj, 0.08, 0.9] : [0, 0, 0],
+    };
   } catch (_) {
     return null;
   }
@@ -658,7 +766,55 @@ window.addEventListener("pointermove", (e) => {
 window.addEventListener("pointerup", () => { pointer.active = false; });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
+function stepSprings() {
+  spFx.fill(0);
+  spFy.fill(0);
+  spDeg.fill(0);
+  spNb0.fill(-1);
+  spNb1.fill(-1);
+  let w = 0;
+  for (let e = 0; e < spCount; e++) {
+    const a = spA[e], b = spB[e], L = spL[e], age = spAge[e], ttl = spTtl[e];
+    if (age >= ttl || springG < 0.01) continue;
+    let rx = px[b] - px[a];
+    let ry = py[b] - py[a];
+    if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+    if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+    const d2 = rx * rx + ry * ry;
+    if (d2 <= 1e-10 || d2 >= 3.24 * L * L) continue; // break at 1.8 * L
+    const d = Math.sqrt(d2);
+    const nx = rx / d, ny = ry / d;
+    const u = (vx[b] - vx[a]) * nx + (vy[b] - vy[a]) * ny;
+    const env = smoothstep(age / 12) * smoothstep((ttl - age) / 18) * smoothstep((1.8 * L - d) / (0.25 * L));
+    const f = springG * env * clamp(18 * (d - L) + 1.2 * u, -0.65, 0.65);
+    spFx[a] += f * nx; spFy[a] += f * ny;
+    spFx[b] -= f * nx; spFy[b] -= f * ny;
+
+    spA[w] = a; spB[w] = b; spL[w] = L; spAge[w] = age + 1; spTtl[w] = ttl;
+    if (spDeg[a] === 0) spNb0[a] = b; else spNb1[a] = b;
+    spDeg[a]++;
+    if (spDeg[b] === 0) spNb0[b] = a; else spNb1[b] = a;
+    spDeg[b]++;
+    w++;
+  }
+  spCount = w;
+}
+
 function step() {
+  const doSprings = springG > 0.02;
+  const doAlign = alignG > 0.005;
+  const doPhase = PK > 1e-4 || Math.abs(PJ) > 1e-4;
+  const doQuorum = quorumG > 0.02;
+  const doConv = convLambda > 1e-4;
+
+  // 1. Pre-pass: springs, Kuramoto cos/sin snapshot, quorum snapshot
+  if (spCount > 0 || doSprings) stepSprings();
+  if (doSprings) { spCand.fill(-1); spCandD2.fill(1); }
+  if (doPhase) {
+    for (let i = 0; i < N; i++) { cth[i] = Math.cos(th[i]); sth[i] = Math.sin(th[i]); }
+  }
+  if (doQuorum) aiPrev.set(aiA);
+
   head.fill(-1);
   bondCount = 0;
   for (let i = 0; i < N; i++) {
@@ -673,27 +829,42 @@ function step() {
 
   const rMax2 = R_MAX * R_MAX;
   const convR2 = 0.25 * rMax2;
+  const alignR2 = 0.64 * rMax2;
+  const invAlignR2 = 1 / alignR2;
   const invRMax = 1 / R_MAX;
   const invBeta = 1 / BETA;
   const invOneMinusBeta = 1 / (1 - BETA);
   const fdt = FORCE_SCALE * DT;
-  const doConv = convLambda > 1e-4;
   const hasPulse = Math.abs(pulse.a) > 0.05;
   const pulseR2 = pulse.r * pulse.r;
+  const ca = doPhase ? Math.cos(PA) : 1;
+  const sa = doPhase ? Math.sin(PA) : 0;
+  const phaseNoise = 0.55 * C.storm;
+  const invRho0 = 1 / (N * Math.PI * convR2);
+  const L0 = 0.050;
+  const spMinD2 = (0.85 * L0) * (0.85 * L0);
+  const spMaxD2 = (1.15 * L0) * (1.15 * L0);
 
   for (let i = 0; i < N; i++) {
     const xi = px[i], yi = py[i];
     const ki = kind[i];
     const targetK = (ki + 1) % K;
     const rowM = matrix[ki];
-    const chiI = chiVec[ki];
+    const Qi = doQuorum ? qs[i] : 0;
+    const chiI = chiVec[ki] + (Qi ? 0.12 * quorumG : 0);
+    const qGate = Qi ? (1 - 1.55 * quorumG) : 1;
+    const ci = doPhase ? cth[i] : 1;
+    const si = doPhase ? sth[i] : 0;
+
     let gx = (xi * GRID) | 0;
     let gy = (yi * GRID) | 0;
     if (gx >= GRID) gx = GRID - 1;
     if (gy >= GRID) gy = GRID - 1;
 
-    let fx = 0, fy = 0;
-    let closeN = 0, closeC = 0;
+    let fx = spFx[i], fy = spFy[i];
+    let closeN = 0, closeC = 0, relay = 0;
+    let sumW = 0, sumVx = 0, sumVy = 0;
+    let pS = 0, pW = 0;
 
     for (let dy = -1; dy <= 1; dy++) {
       let ny = gy + dy;
@@ -712,20 +883,43 @@ function step() {
             const d2 = rx * rx + ry * ry;
             if (d2 > 1e-10 && d2 < rMax2) {
               const kj = kind[j];
-              if (doConv && d2 < convR2) {
+              if (d2 < convR2) {
                 closeN++;
-                if (kj === targetK) closeC++;
+                if (doQuorum) relay += aiPrev[j];
+                if (doConv && kj === targetK) closeC++;
               }
+              if (doAlign && d2 < alignR2) {
+                const sel = kj === ki ? 1.0 : kj === targetK ? 0.35 : 0;
+                if (sel > 0) {
+                  const w = sel * (1 - d2 * invAlignR2);
+                  sumW += w;
+                  sumVx += w * vx[j];
+                  sumVy += w * vy[j];
+                }
+              }
+
               const dist = Math.sqrt(d2);
               const invDist = 1 / dist;
               const q = dist * invRMax;
+
+              let cosD = 1;
+              if (doPhase) {
+                cosD = cth[j] * ci + sth[j] * si;
+                const sinD = sth[j] * ci - cth[j] * si;
+                const pw = 1 - q;
+                pS += pw * (sinD * ca - cosD * sa);
+                pW += pw;
+              }
+
               if (q < BETA) {
                 const f = (q * invBeta - 1) * invDist;
                 fx += rx * f;
                 fy += ry * f;
               } else {
                 const h = 1 - Math.abs(2 * q - 1 - BETA) * invOneMinusBeta;
-                const aij = rowM[kj];
+                let aij = rowM[kj];
+                if (doQuorum && kj === ki) aij *= qGate;
+                if (doPhase) aij *= (1 + PJ * cosD);
                 const fr = aij * h * invDist;
                 fx += rx * fr;
                 fy += ry * fr;
@@ -734,7 +928,13 @@ function step() {
                   fx -= ry * ft;
                   fy += rx * ft;
                 }
-                if (i < j && bondCount < MAX_BONDS && aij * h > 0.32 && q > 0.38 && q < 0.88 && ((i + j) & 3) === 0) {
+                if (doSprings && i < j && d2 >= spMinD2 && d2 <= spMaxD2 && spDeg[i] < 2 && spDeg[j] < 2) {
+                  if (rowM[kj] > 0.20 && matrix[kj][ki] > 0.20 && spNb0[i] !== j && spNb1[i] !== j) {
+                    if (d2 < spCandD2[i]) { spCandD2[i] = d2; spCand[i] = j; }
+                    if (d2 < spCandD2[j]) { spCandD2[j] = d2; spCand[j] = i; }
+                  }
+                }
+                if (!doSprings && i < j && bondCount < MAX_BONDS && aij * h > 0.32 && q > 0.38 && q < 0.88 && ((i + j) & 3) === 0) {
                   const o = bondCount * 4;
                   bondPts[o]     = xi * W;
                   bondPts[o + 1] = yi * H;
@@ -778,15 +978,60 @@ function step() {
       }
     }
 
-    vx[i] = vx[i] * FRICTION + fx * fdt;
-    vy[i] = vy[i] * FRICTION + fy * fdt;
+    let nvx = vx[i] * FRICTION + fx * fdt;
+    let nvy = vy[i] * FRICTION + fy * fdt;
+    if (doAlign && sumW > 0) {
+      const kAl = alignG / (sumW + 2);
+      nvx += kAl * (sumVx - sumW * vx[i]);
+      nvy += kAl * (sumVy - sumW * vy[i]);
+    }
+    vxNext[i] = nvx;
+    vyNext[i] = nvy;
+
+    if (doPhase) {
+      let t = th[i] + omK[ki] + PK * pS / (pW + 1) + phaseNoise * (Math.random() - 0.5);
+      if (t > Math.PI) t -= 6.2831853; else if (t < -Math.PI) t += 6.2831853;
+      th[i] = t;
+    }
+    if (doQuorum) {
+      const local = closeN * invRho0;
+      const mean = closeN ? relay / closeN : local;
+      const a = aiA[i] + (local - aiA[i]) * 0.06 + 0.03 * (mean - aiA[i]);
+      aiA[i] = a;
+      const on = qOn - 0.55 * C.storm;
+      if (!Qi && a > on) { qs[i] = 1; qGlow[i] = 1; }
+      else if (Qi && a < qOff) { qs[i] = 0; qGlow[i] = 0.45; }
+    } else if (qs[i]) {
+      qs[i] = 0;
+    }
+    qGlow[i] *= 0.93;
 
     if (doConv) {
       nextKind[i] = (closeC > 0 && Math.random() < convLambda * closeC / (closeN + 4)) ? targetK : ki;
     }
   }
 
+  // Form mutual temporary springs
+  if (doSprings && spCount < MAX_SPRINGS) {
+    const pForm = 0.025 * springG;
+    for (let i = 0; i < N && spCount < MAX_SPRINGS; i++) {
+      const j = spCand[i];
+      if (j > i && spCand[j] === i && spDeg[i] < 2 && spDeg[j] < 2 && Math.random() < pForm) {
+        spA[spCount] = i;
+        spB[spCount] = j;
+        spL[spCount] = L0;
+        spAge[spCount] = 0;
+        spTtl[spCount] = 90 + ((Math.random() * 151) | 0);
+        spCount++;
+        spDeg[i]++;
+        spDeg[j]++;
+      }
+    }
+  }
+
   for (let i = 0; i < N; i++) {
+    vx[i] = vxNext[i];
+    vy[i] = vyNext[i];
     let x = px[i] + vx[i] * DT;
     let y = py[i] + vy[i] * DT;
     if (x < 0) x += 1; else if (x >= 1) x -= 1;
@@ -799,6 +1044,21 @@ function step() {
 }
 
 function drawBonds() {
+  if (spCount > 0) {
+    ctx.strokeStyle = rgba(colRGB[1], 0.24);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    for (let e = 0; e < spCount; e++) {
+      const a = spA[e], b = spB[e];
+      let rx = px[b] - px[a], ry = py[b] - py[a];
+      if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+      if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+      ctx.moveTo(px[a] * W, py[a] * H);
+      ctx.lineTo((px[a] + rx) * W, (py[a] + ry) * H);
+    }
+    ctx.stroke();
+    return;
+  }
   if (!bondCount) return;
   ctx.strokeStyle = rgba(colRGB[0], 0.065);
   ctx.lineWidth = 0.6;
@@ -817,18 +1077,26 @@ function draw() {
 
   drawBonds();
 
+  const doPhase = PK > 1e-4 || Math.abs(PJ) > 1e-4;
+  const doQuorum = quorumG > 0.02;
+
   let maxS = 0;
   for (let i = 0; i < N; i++) {
     const s = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
     spd[i] = s;
     if (s > maxS) maxS = s;
+    if (doPhase) {
+      let f = 0.5 + 0.5 * cth[i];
+      f *= f; f *= f; f *= f;
+      flash[i] = f;
+    }
   }
   speedRef += (Math.max(maxS, 1e-4) - speedRef) * 0.025;
 
   const baseR = Math.max(1.8, Math.min(W, H) * 0.0028);
   const TAU = Math.PI * 2;
 
-  // Additive bioluminescent halo for energized particles
+  // Additive bioluminescent halo for energized or quorum-flashing particles
   ctx.globalCompositeOperation = "lighter";
   ctx.globalAlpha = glowAlpha;
   for (let k = 0; k < K; k++) {
@@ -836,7 +1104,7 @@ function draw() {
     ctx.beginPath();
     for (let i = 0; i < N; i++) {
       if (kind[i] !== k) continue;
-      const e = Math.min(1, spd[i] / speedRef);
+      const e = Math.max(Math.min(1, spd[i] / speedRef), qGlow[i]);
       if (e < 0.45) continue;
       const rr = baseR * (1.75 + 1.75 * e);
       const x = px[i] * W, y = py[i] * H;
@@ -845,22 +1113,58 @@ function draw() {
     }
     ctx.fill();
   }
+
+  // Firefly phase-flash pass (Swarmalators)
+  if (doPhase) {
+    ctx.globalAlpha = Math.min(0.85, glowAlpha * 2.2);
+    for (let k = 0; k < K; k++) {
+      ctx.fillStyle = rgba(colRGB[k]);
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        if (kind[i] !== k || flash[i] < 0.35) continue;
+        const rr = baseR * (1.5 + 2.3 * flash[i]);
+        const x = px[i] * W, y = py[i] * H;
+        ctx.moveTo(x + rr, y);
+        ctx.arc(x, y, rr, 0, TAU);
+      }
+      ctx.fill();
+    }
+  }
+
   ctx.globalCompositeOperation = "source-over";
   ctx.globalAlpha = 1;
 
-  // Organism cores with species weight and velocity modulation
+  // Organism cores with species weight, velocity & firefly modulation
   for (let k = 0; k < K; k++) {
     ctx.fillStyle = rgba(colRGB[k]);
     ctx.beginPath();
     for (let i = 0; i < N; i++) {
       if (kind[i] !== k) continue;
       const e = Math.min(1, spd[i] / speedRef);
-      const rr = baseR * KIND_R[k] * (0.8 + 0.65 * e);
+      const pulseMul = doPhase ? (1 + 0.42 * flash[i]) : 1;
+      const rr = baseR * KIND_R[k] * (0.8 + 0.65 * e) * pulseMul;
       const x = px[i] * W, y = py[i] * H;
       ctx.moveTo(x + rr, y);
       ctx.arc(x, y, rr, 0, TAU);
     }
     ctx.fill();
+  }
+
+  // Quorum-switched colonial phenotype rings
+  if (doQuorum) {
+    ctx.lineWidth = 0.75;
+    for (let k = 0; k < K; k++) {
+      ctx.strokeStyle = rgba(colRGB[k], 0.42);
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        if (kind[i] !== k || !qs[i]) continue;
+        const rr = baseR * KIND_R[k] * 1.75;
+        const x = px[i] * W, y = py[i] * H;
+        ctx.moveTo(x + rr, y);
+        ctx.arc(x, y, rr, 0, TAU);
+      }
+      ctx.stroke();
+    }
   }
 }
 
@@ -898,11 +1202,10 @@ window.addEventListener("keydown", (e) => {
 respawn();
 const shared = location.hash.startsWith("#m=") ? decodeState(location.hash.slice(3)) : null;
 if (shared) {
-  startFrom("Shared Moment", shared.matrix, shared.chi, shared.lambda, -1, 10000);
+  startFrom(shared, 10000);
 } else {
   const firstIdx = Math.floor(Math.random() * WORLDS.length);
-  const w = WORLDS[firstIdx];
-  startFrom(w.name, w.matrix, w.chi, w.lambda, firstIdx, 6000);
+  startFrom(makeWorldState(WORLDS[firstIdx], firstIdx, 0), 6000);
 }
 compose();
 requestAnimationFrame(loop);
