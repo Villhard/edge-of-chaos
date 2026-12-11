@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Edge of Chaos</title>
-<meta name="description" content="Autonomous 2D Particle Life terrarium with chiral spin, temporary elastic springs, velocity flocking, Kuramoto firefly phases, quorum breathing, and cyclic reactions.">
+<meta name="description" content="Autonomous WebGL 2D Particle Life terrarium with 10,000 micro-particles, 6 interaction channels, shifting biomes, and autonomous homeostasis.">
 <meta property="og:title" content="Edge of Chaos">
-<meta property="og:description" content="Twelve self-organizing ecosystems with 6 particle interaction channels, shifting visual biomes, and autonomous homeostasis.">
+<meta property="og:description" content="Twelve self-organizing ecosystems with 10,000 micro-particles, chiral spin, elastic springs, flocking, firefly phases, and quorum breathing.">
 <meta property="og:image" content="https://villhard.github.io/edge-of-chaos/atlas.png">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -178,16 +178,17 @@ const WORLDS = [
 // PRESETS_END
 
 const K = 6;
-const N = 15000;
+const N = 10000;
 const GRID = 32;
-const SCALE = 0.312; // 1 / sqrt(10): 10x particles, 10x smaller area, identical neighbor density
+const CELLS = GRID * GRID;
+const MAX_PER_CELL = 24; // bounds worst-case cost in ultra-dense clusters
+const SCALE = 0.35;      // ~10x smaller particle area, smooth 60 FPS with 10k micro-particles
 const DT = 0.02;
 let R_MAX = 0.10 * SCALE;
 let BETA = 0.30;
 let FRICTION = 0.84;
 let FORCE_SCALE = 0.85 * SCALE;
 
-// Precompute world asymmetry & cohesion for contrast-seeking transitions
 const WORLD_META = WORLDS.map((w) => {
   let num = 0, den = 0, diag = 0;
   for (let i = 0; i < K; i++) {
@@ -209,10 +210,10 @@ const PAL_RGB = PALETTES.map((p) => ({
 let srcPal = 0, dstPal = 0;
 const bgRGB = [2, 7, 13];
 const colRGB = Array.from({ length: K }, () => [255, 255, 255]);
+const palUniform = new Float32Array(K * 3);
 let trailAlpha = PALETTES[0].trail;
 let glowAlpha = PALETTES[0].glow;
 
-const rgba = (c, a = 1) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
 const gmix = (a, b, t) => Math.round(Math.sqrt(a * a * (1 - t) + b * b * t));
 
 function paletteFor(world) {
@@ -226,43 +227,156 @@ function mixPalette(t) {
   const a = PAL_RGB[srcPal], b = PAL_RGB[dstPal];
   for (let c = 0; c < 3; c++) {
     bgRGB[c] = gmix(a.bg[c], b.bg[c], t);
-    for (let k = 0; k < K; k++) colRGB[k][c] = gmix(a.colors[k][c], b.colors[k][c], t);
+    for (let k = 0; k < K; k++) {
+      const v = gmix(a.colors[k][c], b.colors[k][c], t);
+      colRGB[k][c] = v;
+      palUniform[k * 3 + c] = v / 255;
+    }
   }
   trailAlpha = a.trail + (b.trail - a.trail) * t;
   glowAlpha = a.glow + (b.glow - a.glow) * t;
 }
 
+// WebGL1 renderer (1 draw call for all 10k particles + GPU fade trails + GPU lines)
 const canvas = document.getElementById("canvas");
-const ctx = canvas.getContext("2d");
-
+const gl = canvas.getContext("webgl", { alpha: false, antialias: false, depth: false, preserveDrawingBuffer: true });
 let W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+function compileShader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  return s;
+}
+function makeProgram(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  return p;
+}
+
+let progFade, progLine, progPt;
+let bufQuad, bufLine, bufPt;
+let locFadePos, locFadeCol, locLinePos, locLineCol;
+let locPtPos, locPtSize, locPtKind, locPtBoost, locPtPal;
+const MAX_LINES = 1000;
+const lineData = new Float32Array(MAX_LINES * 4);
+let lineCount = 0;
+// Per-particle vertex buffer: x, y, size, kind, boost (5 floats)
+const ptData = new Float32Array(N * 5);
+
+if (gl) {
+  progFade = makeProgram(
+    `attribute vec2 aPos;
+     void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`,
+    `precision mediump float;
+     uniform vec4 uColor;
+     void main() { gl_FragColor = uColor; }`
+  );
+  progLine = makeProgram(
+    `attribute vec2 aPos;
+     void main() { gl_Position = vec4(aPos.x * 2.0 - 1.0, 1.0 - aPos.y * 2.0, 0.0, 1.0); }`,
+    `precision mediump float;
+     uniform vec4 uColor;
+     void main() { gl_FragColor = uColor; }`
+  );
+  progPt = makeProgram(
+    `attribute vec2 aPos;
+     attribute float aSize;
+     attribute float aKind;
+     attribute float aBoost;
+     uniform vec3 uPal[6];
+     varying vec3 vCol;
+     varying float vBoost;
+     void main() {
+       gl_Position = vec4(aPos.x * 2.0 - 1.0, 1.0 - aPos.y * 2.0, 0.0, 1.0);
+       gl_PointSize = aSize;
+       int idx = int(aKind + 0.5);
+       vCol = idx == 0 ? uPal[0] : idx == 1 ? uPal[1] : idx == 2 ? uPal[2] : idx == 3 ? uPal[3] : idx == 4 ? uPal[4] : uPal[5];
+       vBoost = aBoost;
+     }`,
+    `precision mediump float;
+     varying vec3 vCol;
+     varying float vBoost;
+     void main() {
+       vec2 p = gl_PointCoord * 2.0 - 1.0;
+       float r2 = dot(p, p);
+       if (r2 > 1.0) discard;
+       float r = sqrt(r2);
+       float core = smoothstep(0.62, 0.22, r);
+       float halo = (1.0 - r) * (1.0 - r) * vBoost;
+       float a = clamp(core * 0.92 + halo, 0.0, 1.0);
+       vec3 col = vCol * (1.0 + halo * 0.65);
+       gl_FragColor = vec4(col, a);
+     }`
+  );
+
+  bufQuad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufQuad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+
+  bufLine = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufLine);
+  gl.bufferData(gl.ARRAY_BUFFER, lineData.byteLength, gl.DYNAMIC_DRAW);
+
+  bufPt = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufPt);
+  gl.bufferData(gl.ARRAY_BUFFER, ptData.byteLength, gl.DYNAMIC_DRAW);
+
+  locFadePos = gl.getAttribLocation(progFade, "aPos");
+  locFadeCol = gl.getUniformLocation(progFade, "uColor");
+  locLinePos = gl.getAttribLocation(progLine, "aPos");
+  locLineCol = gl.getUniformLocation(progLine, "uColor");
+  locPtPos = gl.getAttribLocation(progPt, "aPos");
+  locPtSize = gl.getAttribLocation(progPt, "aSize");
+  locPtKind = gl.getAttribLocation(progPt, "aKind");
+  locPtBoost = gl.getAttribLocation(progPt, "aBoost");
+  locPtPal = gl.getUniformLocation(progPt, "uPal");
+
+  gl.enable(gl.BLEND);
+}
+
+function clearScreen() {
+  if (!gl) return;
+  gl.clearColor(bgRGB[0] / 255, bgRGB[1] / 255, bgRGB[2] / 255, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+}
+
 function resize() {
   W = window.innerWidth;
   H = window.innerHeight;
   canvas.width = Math.floor(W * DPR);
   canvas.height = Math.floor(H * DPR);
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = rgba(bgRGB);
-  ctx.fillRect(0, 0, W, H);
+  if (gl) {
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    clearScreen();
+  }
 }
 window.addEventListener("resize", resize);
 resize();
 
-// Core particle buffers (double-buffered velocities for order-independent alignment)
-const px = new Float32Array(N);
-const py = new Float32Array(N);
-const vx = new Float32Array(N);
-const vy = new Float32Array(N);
-const vxNext = new Float32Array(N);
-const vyNext = new Float32Array(N);
-const spd = new Float32Array(N);
-const kind = new Uint8Array(N);
-const nextKind = new Uint8Array(N);
-const head = new Int32Array(GRID * GRID);
-const next = new Int32Array(N);
+// Spatial-sorted double-buffered particle arrays (cache-friendly contiguous cells)
+let px = new Float32Array(N), py = new Float32Array(N);
+let vx = new Float32Array(N), vy = new Float32Array(N);
+let kind = new Uint8Array(N), nextKind = new Uint8Array(N);
+let th = new Float32Array(N), aiA = new Float32Array(N);
+let qs = new Uint8Array(N), qGlow = new Float32Array(N);
 
-// Channel 1: Temporary valence-limited elastic springs (max 1200 edges, degree <= 2)
-const MAX_SPRINGS = 1200;
+let px2 = new Float32Array(N), py2 = new Float32Array(N);
+let vx2 = new Float32Array(N), vy2 = new Float32Array(N);
+let kind2 = new Uint8Array(N);
+let th2 = new Float32Array(N), aiA2 = new Float32Array(N);
+let qs2 = new Uint8Array(N), qGlow2 = new Float32Array(N);
+
+const cth = new Float32Array(N), sth = new Float32Array(N);
+const cellCount = new Int32Array(CELLS);
+const cellStart = new Int32Array(CELLS);
+const cellCursor = new Int32Array(CELLS);
+const oldToNew = new Int32Array(N);
+
+// Channel 1: Temporary valence-limited elastic springs
+const MAX_SPRINGS = 900;
 const spA = new Int32Array(MAX_SPRINGS);
 const spB = new Int32Array(MAX_SPRINGS);
 const spL = new Float32Array(MAX_SPRINGS);
@@ -277,30 +391,13 @@ const spCandD2 = new Float32Array(N);
 const spFx = new Float32Array(N);
 const spFy = new Float32Array(N);
 
-// Channel 2: Selective velocity alignment (flocking)
+// Channel 2-4 state
 let alignG = 0;
-
-// Channel 3: Swarmalator phase-coupled fireflies (Kuramoto + Sakaguchi lag)
-const th = new Float32Array(N);
-const cth = new Float32Array(N);
-const sth = new Float32Array(N);
-const flash = new Float32Array(N);
 const omK = Float32Array.from([0.008, 0.0095, 0.011, 0.0125, 0.014, 0.016]);
 let PJ = 0, PK = 0, PA = 0;
+let quorumG = 0, qOn = 2.25, qOff = 1.25;
 
-// Channel 4: Quorum-gated phenotype & density-driven colony breathing
-const aiA = new Float32Array(N);
-const aiPrev = new Float32Array(N);
-const qs = new Uint8Array(N);
-const qGlow = new Float32Array(N);
-let quorumG = 0;
-let qOn = 2.25, qOff = 1.25;
-
-// Visual bond segments
 const KIND_R = [1.0, 0.86, 1.14, 0.90, 1.06, 0.82];
-const MAX_BONDS = 900;
-const bondPts = new Float32Array(MAX_BONDS * 4);
-let bondCount = 0;
 let speedRef = 0.004 * SCALE;
 
 const cloneMatrix = (m) => m.map((row) => Float32Array.from(row));
@@ -314,9 +411,9 @@ const chiVec = new Float32Array(K);
 let convLambda = 0;
 let springG = 0;
 
-// Autonomous choreographer state (telemetry, homeostasis, climate, succession)
+// Autonomous choreographer state
 const VREF = 0.85 * SCALE * DT / (1 - 0.84);
-const OG = 48, KG = 24;
+const OG = 40, KG = 20;
 const occ = new Float32Array(OG * OG);
 const occOld = new Float32Array(OG * OG);
 const occK = new Float32Array(K * KG * KG);
@@ -325,7 +422,7 @@ const C = {
   heat: 0, glue: 0, chi: 1, sig: 1, storm: 0, amp: 0.5, quench: false, lock: 0,
   diag: new Float32Array(K), tw: zeroM(), order: [0, 1, 2, 3, 4, 5], bias: null
 };
-const pulse = { x: 0, y: 0, a: 0, r: 0.11 };
+const pulse = { x: 0, y: 0, a: 0, r: 0.12 };
 let frame = 0, simT = 0;
 const recentWorlds = [];
 
@@ -340,12 +437,12 @@ const cellIdx = (x, y, g) => Math.min(g - 1, (y * g) | 0) * g + Math.min(g - 1, 
 function sense() {
   let v2 = 0, qSum = 0;
   occ.fill(0);
-  for (let i = 0; i < N; i++) {
+  for (let i = 0; i < N; i += 2) { // sample every 2nd particle (5000 samples, negligible cost)
     v2 += vx[i] * vx[i] + vy[i] * vy[i];
     occ[cellIdx(px[i], py[i], OG)]++;
     qSum += qs[i];
   }
-  T.v += (Math.sqrt(v2 / N) / VREF - T.v) * 0.05;
+  T.v += (Math.sqrt(v2 / (N * 0.5)) / VREF - T.v) * 0.05;
   T.D += (dispersion(occ, 0, OG * OG) - T.D) * 0.05;
   if (++frame % 60 === 0) {
     let ab = 0, aa = 0, bb = 0;
@@ -357,12 +454,11 @@ function sense() {
     T.nov += (1 - ab / Math.sqrt(aa * bb + 1e-9) - T.nov) * 0.3;
     occOld.set(occ);
     occK.fill(0);
-    for (let i = 0; i < N; i++) occK[kind[i] * KG * KG + cellIdx(px[i], py[i], KG)]++;
+    for (let i = 0; i < N; i += 2) occK[kind[i] * KG * KG + cellIdx(px[i], py[i], KG)]++;
     for (let k = 0; k < K; k++) T.Dk[k] = dispersion(occK, k * KG * KG, KG * KG);
 
-    // Self-calibrate quorum threshold so colonies stay in the 15-50% breathing window
     if (quorumG > 0.05) {
-      const fQ = qSum / N;
+      const fQ = qSum / (N * 0.5);
       if (fQ > 0.65) qOn = Math.min(3.4, qOn + 0.08);
       else if (fQ < 0.08) qOn = Math.max(1.5, qOn - 0.06);
       qOff = qOn * 0.56;
@@ -554,8 +650,7 @@ function respawn() {
     nextKind[i] = kind[i];
     th[i] = Math.random() * Math.PI * 2 - Math.PI;
   }
-  ctx.fillStyle = rgba(bgRGB);
-  ctx.fillRect(0, 0, W, H);
+  clearScreen();
 }
 
 function startFrom(state, holdMs) {
@@ -626,7 +721,6 @@ function stepDrift(now) {
     return;
   }
 
-  // Species-by-species ecological succession
   const a = srcWorld.matrix;
   const b = dstWorld.matrix;
   for (let r = 0; r < K; r++) {
@@ -653,7 +747,6 @@ function stepDrift(now) {
   }
 }
 
-// Compact URL hash encoding: 36 base + 6 chi + 1 lambda + 4 interaction channels (backward compatible with 36 & 43 byte links)
 function encodeState() {
   const bytes = new Uint8Array(K * K + K + 5);
   let idx = 0;
@@ -733,7 +826,6 @@ function snapshot() {
   toast("Saved PNG");
 }
 
-// Idle museum fade
 let idleTimer = 0;
 function wake() {
   document.body.classList.remove("idle");
@@ -744,7 +836,6 @@ window.addEventListener("pointermove", wake, { passive: true });
 window.addEventListener("keydown", wake);
 wake();
 
-// Mouse gravity brush
 const pointer = { active: false, x: 0, y: 0, repel: false };
 canvas.addEventListener("pointerdown", (e) => {
   wake();
@@ -762,6 +853,51 @@ window.addEventListener("pointermove", (e) => {
 window.addEventListener("pointerup", () => { pointer.active = false; });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
+function sortParticles() {
+  cellCount.fill(0);
+  for (let i = 0; i < N; i++) {
+    let gx = (px[i] * GRID) | 0, gy = (py[i] * GRID) | 0;
+    if (gx >= GRID) gx = GRID - 1;
+    if (gy >= GRID) gy = GRID - 1;
+    cellCount[gy * GRID + gx]++;
+  }
+  let sum = 0;
+  for (let c = 0; c < CELLS; c++) {
+    cellStart[c] = sum;
+    cellCursor[c] = sum;
+    sum += cellCount[c];
+  }
+  for (let i = 0; i < N; i++) {
+    let gx = (px[i] * GRID) | 0, gy = (py[i] * GRID) | 0;
+    if (gx >= GRID) gx = GRID - 1;
+    if (gy >= GRID) gy = GRID - 1;
+    const dst = cellCursor[gy * GRID + gx]++;
+    oldToNew[i] = dst;
+    px2[dst] = px[i]; py2[dst] = py[i];
+    vx2[dst] = vx[i]; vy2[dst] = vy[i];
+    kind2[dst] = kind[i];
+    th2[dst] = th[i];
+    aiA2[dst] = aiA[i];
+    qs2[dst] = qs[i];
+    qGlow2[dst] = qGlow[i];
+  }
+  let t;
+  t = px; px = px2; px2 = t;
+  t = py; py = py2; py2 = t;
+  t = vx; vx = vx2; vx2 = t;
+  t = vy; vy = vy2; vy2 = t;
+  t = kind; kind = kind2; kind2 = t;
+  t = th; th = th2; th2 = t;
+  t = aiA; aiA = aiA2; aiA2 = t;
+  t = qs; qs = qs2; qs2 = t;
+  t = qGlow; qGlow = qGlow2; qGlow2 = t;
+
+  for (let e = 0; e < spCount; e++) {
+    spA[e] = oldToNew[spA[e]];
+    spB[e] = oldToNew[spB[e]];
+  }
+}
+
 function stepSprings() {
   spFx.fill(0);
   spFy.fill(0);
@@ -769,20 +905,20 @@ function stepSprings() {
   spNb0.fill(-1);
   spNb1.fill(-1);
   let w = 0;
+  const invScale = 1 / SCALE;
   for (let e = 0; e < spCount; e++) {
     const a = spA[e], b = spB[e], L = spL[e], age = spAge[e], ttl = spTtl[e];
     if (age >= ttl || springG < 0.01) continue;
-    let rx = px[b] - px[a];
-    let ry = py[b] - py[a];
+    let rx = px[b] - px[a], ry = py[b] - py[a];
     if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
     if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
     const d2 = rx * rx + ry * ry;
-    if (d2 <= 1e-10 || d2 >= 3.24 * L * L) continue; // break at 1.8 * L
+    if (d2 <= 1e-10 || d2 >= 3.24 * L * L) continue;
     const d = Math.sqrt(d2);
     const nx = rx / d, ny = ry / d;
     const u = (vx[b] - vx[a]) * nx + (vy[b] - vy[a]) * ny;
     const env = smoothstep(age / 12) * smoothstep((ttl - age) / 18) * smoothstep((1.8 * L - d) / (0.25 * L));
-    const f = springG * env * clamp((18 / SCALE) * (d - L) + (1.2 / SCALE) * u, -0.65, 0.65);
+    const f = springG * env * clamp((18 * invScale) * (d - L) + (1.2 * invScale) * u, -0.65, 0.65);
     spFx[a] += f * nx; spFy[a] += f * ny;
     spFx[b] -= f * nx; spFy[b] -= f * ny;
 
@@ -797,31 +933,22 @@ function stepSprings() {
 }
 
 function step() {
+  sortParticles();
+
   const doSprings = springG > 0.02;
   const doAlign = alignG > 0.005;
   const doPhase = PK > 1e-4 || Math.abs(PJ) > 1e-4;
   const doQuorum = quorumG > 0.02;
   const doConv = convLambda > 1e-4;
 
-  // 1. Pre-pass: springs, Kuramoto cos/sin snapshot, quorum snapshot
   if (spCount > 0 || doSprings) stepSprings();
   if (doSprings) { spCand.fill(-1); spCandD2.fill(1); }
   if (doPhase) {
     for (let i = 0; i < N; i++) { cth[i] = Math.cos(th[i]); sth[i] = Math.sin(th[i]); }
   }
-  if (doQuorum) aiPrev.set(aiA);
+  if (doQuorum) aiA2.set(aiA);
 
-  head.fill(-1);
-  bondCount = 0;
-  for (let i = 0; i < N; i++) {
-    let gx = (px[i] * GRID) | 0;
-    let gy = (py[i] * GRID) | 0;
-    if (gx >= GRID) gx = GRID - 1;
-    if (gy >= GRID) gy = GRID - 1;
-    const c = gy * GRID + gx;
-    next[i] = head[c];
-    head[c] = i;
-  }
+  lineCount = 0;
 
   const rMax2 = R_MAX * R_MAX;
   const convR2 = 0.25 * rMax2;
@@ -835,179 +962,185 @@ function step() {
   const pulseR2 = pulse.r * pulse.r;
   const ca = doPhase ? Math.cos(PA) : 1;
   const sa = doPhase ? Math.sin(PA) : 0;
-  const phaseNoise = 0.55 * C.storm;
+  const phaseNoise = 0.14 * C.storm;
   const invRho0 = 1 / (N * Math.PI * convR2);
   const L0 = 0.050 * SCALE;
   const spMinD2 = (0.85 * L0) * (0.85 * L0);
   const spMaxD2 = (1.15 * L0) * (1.15 * L0);
 
-  for (let i = 0; i < N; i++) {
-    const xi = px[i], yi = py[i];
-    const ki = kind[i];
-    const targetK = (ki + 1) % K;
-    const rowM = matrix[ki];
-    const Qi = doQuorum ? qs[i] : 0;
-    const chiI = chiVec[ki] + (Qi ? 0.12 * quorumG : 0);
-    const qGate = Qi ? (1 - 1.55 * quorumG) : 1;
-    const ci = doPhase ? cth[i] : 1;
-    const si = doPhase ? sth[i] : 0;
+  for (let gy = 0; gy < GRID; gy++) {
+    for (let gx = 0; gx < GRID; gx++) {
+      const c0 = gy * GRID + gx;
+      const iStart = cellStart[c0];
+      const iEnd = iStart + cellCount[c0];
+      if (iStart === iEnd) continue;
 
-    let gx = (xi * GRID) | 0;
-    let gy = (yi * GRID) | 0;
-    if (gx >= GRID) gx = GRID - 1;
-    if (gy >= GRID) gy = GRID - 1;
+      for (let i = iStart; i < iEnd; i++) {
+        const xi = px[i], yi = py[i];
+        const ki = kind[i];
+        const targetK = (ki + 1) % K;
+        const rowM = matrix[ki];
+        const Qi = doQuorum ? qs[i] : 0;
+        const chiI = chiVec[ki] + (Qi ? 0.12 * quorumG : 0);
+        const qGate = Qi ? (1 - 1.55 * quorumG) : 1;
+        const ci = doPhase ? cth[i] : 1;
+        const si = doPhase ? sth[i] : 0;
 
-    let fx = spFx[i], fy = spFy[i];
-    let closeN = 0, closeC = 0, relay = 0;
-    let sumW = 0, sumVx = 0, sumVy = 0;
-    let pS = 0, pW = 0;
+        let fx = spFx[i], fy = spFy[i];
+        let closeN = 0, closeC = 0, relay = 0;
+        let sumW = 0, sumVx = 0, sumVy = 0;
+        let pS = 0, pW = 0;
 
-    for (let dy = -1; dy <= 1; dy++) {
-      let ny = gy + dy;
-      if (ny < 0) ny += GRID; else if (ny >= GRID) ny -= GRID;
-      const row = ny * GRID;
-      for (let dx = -1; dx <= 1; dx++) {
-        let nx = gx + dx;
-        if (nx < 0) nx += GRID; else if (nx >= GRID) nx -= GRID;
-        let j = head[row + nx];
-        while (j !== -1) {
-          if (j !== i) {
-            let rx = px[j] - xi;
-            let ry = py[j] - yi;
-            if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
-            if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
-            const d2 = rx * rx + ry * ry;
-            if (d2 > 1e-10 && d2 < rMax2) {
-              const kj = kind[j];
-              if (d2 < convR2) {
-                closeN++;
-                if (doQuorum) relay += aiPrev[j];
-                if (doConv && kj === targetK) closeC++;
-              }
-              if (doAlign && d2 < alignR2) {
-                const sel = kj === ki ? 1.0 : kj === targetK ? 0.35 : 0;
-                if (sel > 0) {
-                  const w = sel * (1 - d2 * invAlignR2);
-                  sumW += w;
-                  sumVx += w * vx[j];
-                  sumVy += w * vy[j];
+        for (let dy = -1; dy <= 1; dy++) {
+          let ny = gy + dy;
+          if (ny < 0) ny += GRID; else if (ny >= GRID) ny -= GRID;
+          const row = ny * GRID;
+          for (let dx = -1; dx <= 1; dx++) {
+            let nx = gx + dx;
+            if (nx < 0) nx += GRID; else if (nx >= GRID) nx -= GRID;
+            const c = row + nx;
+            const cnt = cellCount[c];
+            if (!cnt) continue;
+            const jStart = cellStart[c];
+            const stride = cnt > MAX_PER_CELL ? ((cnt / MAX_PER_CELL) | 0) : 1;
+            const off = stride > 1 ? ((frame + i) % stride) : 0;
+            const jEnd = jStart + cnt;
+
+            for (let j = jStart + off; j < jEnd; j += stride) {
+              if (j === i) continue;
+              let rx = px[j] - xi;
+              let ry = py[j] - yi;
+              if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+              if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+              const d2 = rx * rx + ry * ry;
+              if (d2 > 1e-10 && d2 < rMax2) {
+                const kj = kind[j];
+                if (d2 < convR2) {
+                  closeN += stride;
+                  if (doQuorum) relay += aiA2[j] * stride;
+                  if (doConv && kj === targetK) closeC += stride;
                 }
-              }
-
-              const dist = Math.sqrt(d2);
-              const invDist = 1 / dist;
-              const q = dist * invRMax;
-
-              let cosD = 1;
-              if (doPhase) {
-                cosD = cth[j] * ci + sth[j] * si;
-                const sinD = sth[j] * ci - cth[j] * si;
-                const pw = 1 - q;
-                pS += pw * (sinD * ca - cosD * sa);
-                pW += pw;
-              }
-
-              if (q < BETA) {
-                const f = (q * invBeta - 1) * invDist;
-                fx += rx * f;
-                fy += ry * f;
-              } else {
-                const h = 1 - Math.abs(2 * q - 1 - BETA) * invOneMinusBeta;
-                let aij = rowM[kj];
-                if (doQuorum && kj === ki) aij *= qGate;
-                if (doPhase) aij *= (1 + PJ * cosD);
-                const fr = aij * h * invDist;
-                fx += rx * fr;
-                fy += ry * fr;
-                if (chiI !== 0) {
-                  const ft = chiI * h * invDist;
-                  fx -= ry * ft;
-                  fy += rx * ft;
-                }
-                if (doSprings && i < j && d2 >= spMinD2 && d2 <= spMaxD2 && spDeg[i] < 2 && spDeg[j] < 2) {
-                  if (rowM[kj] > 0.20 && matrix[kj][ki] > 0.20 && spNb0[i] !== j && spNb1[i] !== j) {
-                    if (d2 < spCandD2[i]) { spCandD2[i] = d2; spCand[i] = j; }
-                    if (d2 < spCandD2[j]) { spCandD2[j] = d2; spCand[j] = i; }
+                if (doAlign && d2 < alignR2) {
+                  const sel = kj === ki ? 1.0 : kj === targetK ? 0.35 : 0;
+                  if (sel > 0) {
+                    const w = sel * (1 - d2 * invAlignR2) * stride;
+                    sumW += w;
+                    sumVx += w * vx[j];
+                    sumVy += w * vy[j];
                   }
                 }
-                if (!doSprings && i < j && bondCount < MAX_BONDS && aij * h > 0.32 && q > 0.38 && q < 0.88 && ((i + j) & 3) === 0) {
-                  const o = bondCount * 4;
-                  bondPts[o]     = xi * W;
-                  bondPts[o + 1] = yi * H;
-                  bondPts[o + 2] = (xi + rx) * W;
-                  bondPts[o + 3] = (yi + ry) * H;
-                  bondCount++;
+
+                const dist = Math.sqrt(d2);
+                const invDist = 1 / dist;
+                const q = dist * invRMax;
+
+                let cosD = 1;
+                if (doPhase) {
+                  cosD = cth[j] * ci + sth[j] * si;
+                  const sinD = sth[j] * ci - cth[j] * si;
+                  const pw = (1 - q) * stride;
+                  pS += pw * (sinD * ca - cosD * sa);
+                  pW += pw;
+                }
+
+                if (q < BETA) {
+                  const f = (q * invBeta - 1) * invDist * stride;
+                  fx += rx * f;
+                  fy += ry * f;
+                } else {
+                  const h = 1 - Math.abs(2 * q - 1 - BETA) * invOneMinusBeta;
+                  let aij = rowM[kj];
+                  if (doQuorum && kj === ki) aij *= qGate;
+                  if (doPhase) aij *= (1 + PJ * cosD);
+                  const fr = aij * h * invDist * stride;
+                  fx += rx * fr;
+                  fy += ry * fr;
+                  if (chiI !== 0) {
+                    const ft = chiI * h * invDist * stride;
+                    fx -= ry * ft;
+                    fy += rx * ft;
+                  }
+                  if (doSprings && i < j && d2 >= spMinD2 && d2 <= spMaxD2 && spDeg[i] < 2 && spDeg[j] < 2) {
+                    if (rowM[kj] > 0.20 && matrix[kj][ki] > 0.20 && spNb0[i] !== j && spNb1[i] !== j) {
+                      if (d2 < spCandD2[i]) { spCandD2[i] = d2; spCand[i] = j; }
+                      if (d2 < spCandD2[j]) { spCandD2[j] = d2; spCand[j] = i; }
+                    }
+                  }
+                  if (!doSprings && i < j && lineCount < MAX_LINES && aij * h > 0.35 && q > 0.42 && q < 0.86 && ((i + j) & 15) === 0) {
+                    const o = lineCount * 4;
+                    lineData[o]     = xi;
+                    lineData[o + 1] = yi;
+                    lineData[o + 2] = xi + rx;
+                    lineData[o + 3] = yi + ry;
+                    lineCount++;
+                  }
                 }
               }
             }
           }
-          j = next[j];
+        }
+
+        if (pointer.active) {
+          let rx = pointer.x - xi, ry = pointer.y - yi;
+          if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+          if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+          const d2 = rx * rx + ry * ry;
+          if (d2 > 1e-6 && d2 < 0.0225) {
+            const dist = Math.sqrt(d2);
+            const s = (pointer.repel ? -14 : 10) * (1 - dist / 0.15);
+            fx += (rx / dist) * s;
+            fy += (ry / dist) * s;
+          }
+        }
+
+        if (hasPulse) {
+          let rx = pulse.x - xi, ry = pulse.y - yi;
+          if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+          if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+          const d2 = rx * rx + ry * ry;
+          if (d2 > 1e-6 && d2 < pulseR2) {
+            const dist = Math.sqrt(d2);
+            const s = pulse.a * (1 - dist / pulse.r);
+            fx += (rx / dist) * s;
+            fy += (ry / dist) * s;
+          }
+        }
+
+        let nvx = vx[i] * FRICTION + fx * fdt;
+        let nvy = vy[i] * FRICTION + fy * fdt;
+        if (doAlign && sumW > 0) {
+          const kAl = alignG / (sumW + 2);
+          nvx += kAl * (sumVx - sumW * vx[i]);
+          nvy += kAl * (sumVy - sumW * vy[i]);
+        }
+        vx2[i] = nvx;
+        vy2[i] = nvy;
+
+        if (doPhase) {
+          let t = th[i] + omK[ki] + (PK * 0.45) * pS / (pW + 1) + phaseNoise * (Math.random() - 0.5);
+          if (t > Math.PI) t -= 6.2831853; else if (t < -Math.PI) t += 6.2831853;
+          th[i] = t;
+        }
+        if (doQuorum) {
+          const local = closeN * invRho0;
+          const mean = closeN ? relay / closeN : local;
+          const a = aiA[i] + (local - aiA[i]) * 0.06 + 0.03 * (mean - aiA[i]);
+          aiA[i] = a;
+          const on = qOn - 0.55 * C.storm;
+          if (!Qi && a > on) { qs[i] = 1; qGlow[i] = 0.55; }
+          else if (Qi && a < qOff) { qs[i] = 0; qGlow[i] = 0.22; }
+        } else if (qs[i]) {
+          qs[i] = 0;
+        }
+        qGlow[i] *= 0.88;
+
+        if (doConv) {
+          nextKind[i] = (closeC > 0 && Math.random() < convLambda * closeC / (closeN + 4)) ? targetK : ki;
         }
       }
     }
-
-    if (pointer.active) {
-      let rx = pointer.x - xi;
-      let ry = pointer.y - yi;
-      if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
-      if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
-      const d2 = rx * rx + ry * ry;
-      if (d2 > 1e-6 && d2 < 0.0225) {
-        const dist = Math.sqrt(d2);
-        const s = (pointer.repel ? -14 : 10) * (1 - dist / 0.15);
-        fx += (rx / dist) * s;
-        fy += (ry / dist) * s;
-      }
-    }
-
-    if (hasPulse) {
-      let rx = pulse.x - xi;
-      let ry = pulse.y - yi;
-      if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
-      if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
-      const d2 = rx * rx + ry * ry;
-      if (d2 > 1e-6 && d2 < pulseR2) {
-        const dist = Math.sqrt(d2);
-        const s = pulse.a * (1 - dist / pulse.r);
-        fx += (rx / dist) * s;
-        fy += (ry / dist) * s;
-      }
-    }
-
-    let nvx = vx[i] * FRICTION + fx * fdt;
-    let nvy = vy[i] * FRICTION + fy * fdt;
-    if (doAlign && sumW > 0) {
-      const kAl = alignG / (sumW + 2);
-      nvx += kAl * (sumVx - sumW * vx[i]);
-      nvy += kAl * (sumVy - sumW * vy[i]);
-    }
-    vxNext[i] = nvx;
-    vyNext[i] = nvy;
-
-    if (doPhase) {
-      let t = th[i] + omK[ki] + (PK * 0.45) * pS / (pW + 1) + phaseNoise * 0.25 * (Math.random() - 0.5);
-      if (t > Math.PI) t -= 6.2831853; else if (t < -Math.PI) t += 6.2831853;
-      th[i] = t;
-    }
-    if (doQuorum) {
-      const local = closeN * invRho0;
-      const mean = closeN ? relay / closeN : local;
-      const a = aiA[i] + (local - aiA[i]) * 0.06 + 0.03 * (mean - aiA[i]);
-      aiA[i] = a;
-      const on = qOn - 0.55 * C.storm;
-      if (!Qi && a > on) { qs[i] = 1; qGlow[i] = 0.55; }
-      else if (Qi && a < qOff) { qs[i] = 0; qGlow[i] = 0.25; }
-    } else if (qs[i]) {
-      qs[i] = 0;
-    }
-    qGlow[i] *= 0.88;
-
-    if (doConv) {
-      nextKind[i] = (closeC > 0 && Math.random() < convLambda * closeC / (closeN + 4)) ? targetK : ki;
-    }
   }
 
-  // Form mutual temporary springs
   if (doSprings && spCount < MAX_SPRINGS) {
     const pForm = 0.025 * springG;
     for (let i = 0; i < N && spCount < MAX_SPRINGS; i++) {
@@ -1026,8 +1159,8 @@ function step() {
   }
 
   for (let i = 0; i < N; i++) {
-    vx[i] = vxNext[i];
-    vy[i] = vyNext[i];
+    vx[i] = vx2[i];
+    vy[i] = vy2[i];
     let x = px[i] + vx[i] * DT;
     let y = py[i] + vy[i] * DT;
     if (x < 0) x += 1; else if (x >= 1) x -= 1;
@@ -1039,115 +1172,93 @@ function step() {
   sense();
 }
 
-function drawBonds() {
+function draw() {
+  if (!gl) return;
+
+  // 1. Fade previous frame on GPU for silky trails
+  const effectiveTrail = clamp(trailAlpha + 0.06 * C.storm, 0.06, 0.24);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(progFade);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufQuad);
+  gl.enableVertexAttribArray(locFadePos);
+  gl.vertexAttribPointer(locFadePos, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform4f(locFadeCol, bgRGB[0] / 255, bgRGB[1] / 255, bgRGB[2] / 255, effectiveTrail);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // 2. Draw elastic springs or subtle bond filaments in 1 GPU call
+  let activeLines = 0;
   if (spCount > 0) {
-    ctx.strokeStyle = rgba(colRGB[1], 0.22);
-    ctx.lineWidth = 0.55;
-    ctx.beginPath();
-    for (let e = 0; e < spCount; e++) {
+    activeLines = Math.min(spCount, MAX_LINES);
+    for (let e = 0; e < activeLines; e++) {
       const a = spA[e], b = spB[e];
       let rx = px[b] - px[a], ry = py[b] - py[a];
       if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
       if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
-      ctx.moveTo(px[a] * W, py[a] * H);
-      ctx.lineTo((px[a] + rx) * W, (py[a] + ry) * H);
+      const o = e * 4;
+      lineData[o] = px[a]; lineData[o + 1] = py[a];
+      lineData[o + 2] = px[a] + rx; lineData[o + 3] = py[a] + ry;
     }
-    ctx.stroke();
-    return;
+  } else {
+    activeLines = lineCount;
   }
-  if (!bondCount) return;
-  ctx.strokeStyle = rgba(colRGB[0], 0.055);
-  ctx.lineWidth = 0.45;
-  ctx.beginPath();
-  for (let b = 0, o = 0; b < bondCount; b++, o += 4) {
-    ctx.moveTo(bondPts[o], bondPts[o + 1]);
-    ctx.lineTo(bondPts[o + 2], bondPts[o + 3]);
+  if (activeLines > 0) {
+    gl.useProgram(progLine);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufLine);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineData.subarray(0, activeLines * 4));
+    gl.enableVertexAttribArray(locLinePos);
+    gl.vertexAttribPointer(locLinePos, 2, gl.FLOAT, false, 0, 0);
+    const lc = spCount > 0 ? colRGB[1] : colRGB[0];
+    gl.uniform4f(locLineCol, lc[0] / 255, lc[1] / 255, lc[2] / 255, spCount > 0 ? 0.24 : 0.06);
+    gl.drawArrays(gl.LINES, 0, activeLines * 2);
   }
-  ctx.stroke();
-}
 
-function draw() {
-  const effectiveTrail = clamp(trailAlpha + 0.06 * C.storm, 0.06, 0.24);
-  ctx.fillStyle = rgba(bgRGB, effectiveTrail);
-  ctx.fillRect(0, 0, W, H);
-
-  drawBonds();
-
+  // 3. Pack all 10,000 micro-particles and render in a single gl.POINTS draw call
   const doPhase = PK > 1e-4 || Math.abs(PJ) > 1e-4;
-  const doQuorum = quorumG > 0.02;
-
   let maxS = 0;
-  for (let i = 0; i < N; i++) {
+  for (let i = 0; i < N; i += 4) {
     const s = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
-    spd[i] = s;
     if (s > maxS) maxS = s;
+  }
+  speedRef += (Math.max(maxS, 1e-4 * SCALE) - speedRef) * 0.04;
+  const invSpeedRef = 1 / speedRef;
+  const baseSize = Math.max(1.8, Math.min(W, H) * 0.0024) * DPR;
+  const gBase = glowAlpha * 1.4;
+
+  for (let i = 0, o = 0; i < N; i++, o += 5) {
+    const s = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
+    const e = s * invSpeedRef;
+    const ec = e > 1 ? 1 : e;
+    let spark = 0;
     if (doPhase) {
       let f = 0.5 + 0.5 * cth[i];
-      f *= f; f *= f; f *= f; f *= f; f *= f; // (0.5 + 0.5*cos)^32: rare, brief bioluminescent spark
-      flash[i] = f;
+      f *= f; f *= f; f *= f; f *= f; f *= f; // rare bioluminescent spark
+      if (f > 0.65) spark = f;
     }
-  }
-  speedRef += (Math.max(maxS, 1e-4 * SCALE) - speedRef) * 0.025;
-
-  // ~3.2x smaller radius (~10x smaller area) rendered via fast fillRect for 15k particles
-  const baseR = Math.max(0.55, Math.min(W, H) * 0.00088);
-
-  // Additive bioluminescent halo for the most energized or quorum-flashing particles
-  ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = glowAlpha * 0.85;
-  for (let k = 0; k < K; k++) {
-    ctx.fillStyle = rgba(colRGB[k]);
-    for (let i = 0; i < N; i++) {
-      if (kind[i] !== k) continue;
-      const e = Math.max(Math.min(1, spd[i] / speedRef), qGlow[i]);
-      if (e < 0.58) continue;
-      const rr = baseR * (1.7 + 1.6 * e);
-      ctx.fillRect(px[i] * W - rr, py[i] * H - rr, rr * 2, rr * 2);
-    }
+    const qBoost = qGlow[i] * 0.5 + (qs[i] ? 0.14 : 0);
+    ptData[o]     = px[i];
+    ptData[o + 1] = py[i];
+    ptData[o + 2] = baseSize * KIND_R[kind[i]] * (0.85 + 0.55 * ec + 1.15 * spark);
+    ptData[o + 3] = kind[i];
+    ptData[o + 4] = gBase * (ec > 0.45 ? ec : 0) + spark * 0.9 + qBoost;
   }
 
-  // Rare firefly bioluminescent spark pass (Swarmalators)
-  if (doPhase) {
-    ctx.globalAlpha = Math.min(0.55, glowAlpha * 1.4);
-    for (let k = 0; k < K; k++) {
-      ctx.fillStyle = rgba(colRGB[k]);
-      for (let i = 0; i < N; i++) {
-        if (kind[i] !== k || flash[i] < 0.65) continue;
-        const rr = baseR * (1.8 + 2.4 * flash[i]);
-        ctx.fillRect(px[i] * W - rr, py[i] * H - rr, rr * 2, rr * 2);
-      }
-    }
-  }
-
-  ctx.globalCompositeOperation = "source-over";
-  ctx.globalAlpha = 1;
-
-  // 15,000 micro-particle cores via batched fillRect
-  for (let k = 0; k < K; k++) {
-    ctx.fillStyle = rgba(colRGB[k]);
-    const kr = baseR * KIND_R[k];
-    for (let i = 0; i < N; i++) {
-      if (kind[i] !== k) continue;
-      const e = Math.min(1, spd[i] / speedRef);
-      const pulseMul = doPhase ? (1 + 0.4 * flash[i]) : 1;
-      const rr = kr * (0.8 + 0.55 * e) * pulseMul;
-      ctx.fillRect(px[i] * W - rr, py[i] * H - rr, rr * 2, rr * 2);
-    }
-  }
-
-  // Subtle quorum-switched colonial highlights (sampled every 2nd switched particle for clarity)
-  if (doQuorum) {
-    ctx.lineWidth = 0.5;
-    for (let k = 0; k < K; k++) {
-      ctx.strokeStyle = rgba(colRGB[k], 0.35);
-      const rr = baseR * KIND_R[k] * 2.0;
-      const dd = rr * 2;
-      for (let i = 0; i < N; i += 2) {
-        if (kind[i] !== k || !qs[i]) continue;
-        ctx.strokeRect(px[i] * W - rr, py[i] * H - rr, dd, dd);
-      }
-    }
-  }
+  gl.useProgram(progPt);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufPt);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptData);
+  const stride = 20;
+  gl.enableVertexAttribArray(locPtPos);
+  gl.enableVertexAttribArray(locPtSize);
+  gl.enableVertexAttribArray(locPtKind);
+  gl.enableVertexAttribArray(locPtBoost);
+  gl.vertexAttribPointer(locPtPos, 2, gl.FLOAT, false, stride, 0);
+  gl.vertexAttribPointer(locPtSize, 1, gl.FLOAT, false, stride, 8);
+  gl.vertexAttribPointer(locPtKind, 1, gl.FLOAT, false, stride, 12);
+  gl.vertexAttribPointer(locPtBoost, 1, gl.FLOAT, false, stride, 16);
+  gl.uniform3fv(locPtPal, palUniform);
+  gl.drawArrays(gl.POINTS, 0, N);
+  gl.disableVertexAttribArray(locPtSize);
+  gl.disableVertexAttribArray(locPtKind);
+  gl.disableVertexAttribArray(locPtBoost);
 }
 
 function loop(now) {
