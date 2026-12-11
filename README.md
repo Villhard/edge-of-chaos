@@ -24,10 +24,16 @@ This project expands those edges of chaos along four axes:
    - **6 curated biome palettes** (*Abyssal*, *Dark-field*, *Thermal*, *Ink & Gold*, *Herbarium*, *Aurora*) with gamma-space color interpolation, per-biome trail exposure, and glow intensity.
    - **Zero-WebGL organic cues**: species-weighted particle radii modulated by adaptive velocity energy, additive bioluminescent halos (`lighter`, no `shadowBlur`), and selective bond filaments collected for free inside the neighbor loop.
    - **Museum installation chrome**: full-bleed silent canvas with no settings panels or audio, a 1px drift hairline, and automatic idle fade-out of both UI and cursor.
-3. **Autonomous Choreographer (`index.html`)**
+3. **Autonomous Choreographer & Rare Cosmic Events (`index.html`)**
    - **Homeostasis without resets**: decomposes the base matrix into symmetric (cohesive) and antisymmetric (active) parts `S + A`, senses live temperature, spatial dispersion, and novelty, and rescues the universe from crystallization, gas, or boiling via climate regulation, targeted species mutation, and local shock pulses.
    - **Incommensurate climate cycles**: slow prime-period waves (61-254 s) breathe `R_MAX`, `BETA`, `FRICTION`, `FORCE_SCALE`, and asymmetry so organisms spontaneously condense, divide, and bloom over hours without repeating.
    - **Ecological succession & Serendipity lock**: transitions shift one species at a time (pioneer species first, climax species last) with storm/quench interludes, automatically slowing down when an unexpectedly lively hybrid emerges mid-transition.
+   - **Velocity-dependent collisions**: an off-kernel pass over the fastest particles applies 3 impact regimes inside the repulsion core (soft repulsion, mass-weighted elastic billiards with spark glow, and inelastic hyper-impacts).
+   - **Gravitational Collapse -> Black Hole -> Big Bang**: ultra-dense 3x3 mass peaks collapse into a spinning singularity with an event horizon void and glowing accretion arcs; once accreted mass and impact energy cross a critical threshold, it detonates in a radial Big Bang shockwave and seeds a mutated physics epoch.
+   - **3 Rare Cosmic Events** (autonomous Event Director every ~55-150 s, zero extra UI):
+     - *The Glass Eclipse*: pairwise forces and friction vanish into weightless silk star-trails before snapping back at `1.38x`.
+     - *Chladni Harmonic Tide*: a torus-periodic standing wave sculpts living organisms into glowing mathematical lace, then phase-flips by `π/2` into a geometric collision cascade.
+     - *The Rogue Leviathan*: an unseen dark-matter silhouette cleaves the dish with a mass-sorting bow shock of sparks and a twin Von Kármán vortex wake.
 4. **Evolutionary Search (`sim.c`)**
    - Fast C engine with `10x10` toroidal spatial hashing, 8 structured matrix families (including chiral turbines, core-shell vesicles, and reactive waves), vorticity metrics (`curl_abs`, `curl_coh`), and a **MAP-Elites** evolutionary archive with crossover and an anti-monoculture genomic novelty guard.
 

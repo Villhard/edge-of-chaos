@@ -180,7 +180,7 @@ let nLevel = 0;
 let Nact = N_LEVELS[nLevel];
 let SCALE = 0.35; // Similarity law: SCALE = 0.35 * sqrt(10000 / Nact) keeps N * pi * R^2 constant
 const MAXG = 64;
-const MAX_PER_CELL = 24;
+let capPerCell = 24;
 const DT = 0.02;
 let R_MAX = 0.10 * SCALE;
 let BETA = 0.30;
@@ -251,7 +251,7 @@ let trailScale = 1.0;
 let fboW = 0, fboH = 0;
 
 let progFade, progLine, progPt, progBlit;
-let bufQuad, bufLine, bufPt, trailTex, trailFbo;
+let bufQuad, bufLine, bufPt, bufFx, trailTex, trailFbo;
 let locFadePos, locFadeAlpha, locLinePos, locLineCol;
 let locPtPos, locPtSize, locPtKind, locPtBoost, locPtPal;
 let locBlitPos, locBlitTex, locBlitBg;
@@ -260,6 +260,7 @@ const MAX_LINES = 1000;
 const lineData = new Float32Array(MAX_LINES * 4);
 let lineCount = 0;
 const ptData = new Float32Array(MAX_N * 5);
+const fxData = new Float32Array(512); // reusable geometry for black hole disc, arcs & big bang ring
 
 function compileShader(type, src) {
   const s = gl.createShader(type);
@@ -390,6 +391,10 @@ function initGL() {
   gl.bindBuffer(gl.ARRAY_BUFFER, bufPt);
   gl.bufferData(gl.ARRAY_BUFFER, ptData.byteLength, gl.DYNAMIC_DRAW);
 
+  bufFx = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufFx);
+  gl.bufferData(gl.ARRAY_BUFFER, fxData.byteLength, gl.DYNAMIC_DRAW);
+
   locFadePos = gl.getAttribLocation(progFade, "aPos");
   locFadeAlpha = gl.getUniformLocation(progFade, "uAlpha");
   locLinePos = gl.getAttribLocation(progLine, "aPos");
@@ -457,25 +462,39 @@ let vx = new Float32Array(MAX_N), vy = new Float32Array(MAX_N);
 let kind = new Uint8Array(MAX_N);
 let th = new Float32Array(MAX_N), aiA = new Float32Array(MAX_N);
 let qs = new Uint8Array(MAX_N), qGlow = new Float32Array(MAX_N);
+let colSpark = new Float32Array(MAX_N), bhHit = new Uint32Array(MAX_N);
 
 let px2 = new Float32Array(MAX_N), py2 = new Float32Array(MAX_N);
 let vx2 = new Float32Array(MAX_N), vy2 = new Float32Array(MAX_N);
 let kind2 = new Uint8Array(MAX_N);
 let th2 = new Float32Array(MAX_N), aiA2 = new Float32Array(MAX_N);
 let qs2 = new Uint8Array(MAX_N), qGlow2 = new Float32Array(MAX_N);
+let colSpark2 = new Float32Array(MAX_N), bhHit2 = new Uint32Array(MAX_N);
 
 const XY = new Float64Array(2 * MAX_N);
 const cth = new Float32Array(MAX_N), sth = new Float32Array(MAX_N);
 const oCount = new Int32Array(MAXG * MAXG);
 const oStart = new Int32Array(MAXG * MAXG);
 const oCur = new Int32Array(MAXG * MAXG);
+const cellMass = new Float32Array(MAXG * MAXG);
 const oldToNew = new Int32Array(MAX_N);
 
-// Per-species LUT force tables (6 species x 1024 entries x 4 = 96 KB, zero sqrt/div in hot loop)
+// Fast collision buffers (off-kernel pass over top-128 fastest particles, ~0.06 ms)
+const MAX_FAST = 128;
+const fastIdx = new Int32Array(MAX_FAST);
+const colStamp = new Uint32Array(MAX_N);
+const coreR2 = new Float64Array(36);
+let colEpoch = 1;
+
+// 256-entry trig LUT for fast Chladni harmonic wave
+const SIN_N = 256;
+const SIN_LUT = new Float32Array(SIN_N);
+for (let i = 0; i < SIN_N; i++) SIN_LUT[i] = Math.sin((i / SIN_N) * 6.2831853);
+
+// Interleaved per-species LUT (RA[2*idx]=REP, RA[2*idx+1]=ATT) for better cache locality
 const LUT_N = 1024;
 const LSTRIDE = LUT_N + 2;
-const REP = new Float32Array(K * LSTRIDE);
-const ATT = new Float32Array(K * LSTRIDE);
+const RA  = new Float32Array(K * LSTRIDE * 2);
 const PHW = new Float32Array(K * LSTRIDE);
 const HT  = new Float32Array(K * LSTRIDE);
 const lutSK = new Float64Array(K);
@@ -597,23 +616,26 @@ function setActiveN(nextLevel) {
   updateScaleFromN();
 }
 
-// Adaptive frame-time governor (guarantees 60 FPS on weak laptops & phones)
+// Adaptive frame-time governor (capPerCell 24 -> 16 first, then similarity Nact, frozen during cosmic events)
 let physEMA = 5.0, frameEMA = 16.7;
 let overSec = 0, underSec = 0, gpuOverSec = 0;
 function govern(physMs, dtMs) {
+  if (EV.active || BH.mode !== 0) return;
   physEMA += (physMs - physEMA) * 0.08;
   frameEMA += (dtMs - frameEMA) * 0.08;
   const sec = dtMs * 0.001;
   if (physEMA > 8.5 || (frameEMA > 21.5 && physEMA > 5.5)) {
     overSec += sec; underSec = 0;
-    if (overSec > 1.5 && nLevel < N_LEVELS.length - 1) {
-      setActiveN(nLevel + 1);
+    if (overSec > 1.5) {
+      if (capPerCell > 16) { capPerCell = 16; }
+      else if (nLevel < N_LEVELS.length - 1) { setActiveN(nLevel + 1); }
       overSec = 0;
     }
-  } else if (physEMA < 4.8 && frameEMA < 18.0) {
+  } else if (physEMA < 4.5 && frameEMA < 18.0) {
     underSec += sec; overSec = 0;
-    if (underSec > 8.0 && nLevel > 0 && holdRemaining > 0) {
-      setActiveN(nLevel - 1);
+    if (underSec > 8.0 && holdRemaining > 0) {
+      if (nLevel > 0) { setActiveN(nLevel - 1); }
+      else if (capPerCell < 24) { capPerCell = 24; }
       underSec = 0;
     }
   } else {
@@ -621,7 +643,6 @@ function govern(physMs, dtMs) {
     underSec = 0;
   }
 
-  // Separate GPU fill-rate governor if frame is slow while physics is fast
   if (glReady && frameEMA > 22.0 && physEMA < 6.0) {
     gpuOverSec += sec;
     if (gpuOverSec > 2.0 && trailScale > 0.5) {
@@ -631,6 +652,194 @@ function govern(physMs, dtMs) {
     }
   } else {
     gpuOverSec = Math.max(0, gpuOverSec - sec * 0.5);
+  }
+}
+
+// ------------------------------------------------------------------
+// Autonomous Cosmic Event Director: Black Hole -> Big Bang + 3 Rare Events
+// ------------------------------------------------------------------
+const BH = {
+  mode: 0, // 0=idle, 1=accreting black hole, 2=big bang shockwave
+  x: 0.5, y: 0.5, spin: 1, q: 0, mAcc: 0, eAcc: 0, mTarget: 40,
+  steps: 0, front: 0, rEnd: 0.35, vSnap: 0.03, rSnap: 0.035,
+  bangId: 0, cooldown: 0, streak: 0, lastPeakC: -1, lastG: 0,
+  flash: 0
+};
+
+const EV = {
+  active: null, // null | "eclipse" | "chladni" | "leviathan"
+  t: 0, dur: 0, nextT: 38 + Math.random() * 25, last: null,
+  // Eclipse scalars
+  eEnv: 0, eSnap: 0,
+  // Chladni state
+  mx: 2, my: 1, phx0: 0, phy0: 0, phx: 0, phy: 0, cEnv: 0,
+  // Leviathan state
+  lx: 0, ly: 0, hx: 1, hy: 0, lDist: 0,
+};
+
+const CHLADNI_MODES = [[2,1],[1,2],[3,1],[1,3],[2,2],[3,2],[2,3]];
+
+function spawnBlackHole(cx, cy, birthMass) {
+  BH.mode = 1;
+  BH.x = cx; BH.y = cy;
+  BH.spin = Math.random() < 0.5 ? 1 : -1;
+  BH.q = 0; BH.mAcc = 0; BH.eAcc = 0;
+  BH.mTarget = Math.max(20, 0.8 * birthMass);
+  BH.steps = 0; BH.streak = 0; BH.flash = 0;
+  spCount = 0; spDeg.fill(0);
+  setStatus("Singularity");
+}
+
+function triggerBigBang() {
+  BH.mode = 2;
+  BH.front = 0;
+  BH.rEnd = Math.min(7 * R_MAX, 0.45);
+  BH.vSnap = Math.max(VREF, 1e-4);
+  BH.rSnap = R_MAX;
+  BH.bangId++;
+  BH.steps = 0;
+  BH.flash = 1.0;
+  setStatus("Big Bang");
+  nudgeMutation();
+}
+
+function checkOrganicCollapse() {
+  if (BH.mode !== 0 || BH.cooldown > 0 || EV.active) return;
+  if (frame % 8 !== 0) return;
+  if (G !== BH.lastG) { BH.streak = 0; BH.lastG = G; }
+  const cells = G * G;
+  let mTotal = 0;
+  for (let c = 0; c < cells; c++) {
+    let m = 0;
+    const s = oStart[c], e = s + oCount[c];
+    for (let i = s; i < e; i++) m += massK[kind[i]];
+    cellMass[c] = m;
+    mTotal += m;
+  }
+  const mMean = 9 * mTotal / cells;
+  const thresh = Math.max(3.2 * mMean, 24);
+  let bestM = 0, bestC = -1;
+  for (let gy = 0; gy < G; gy++) {
+    for (let gx = 0; gx < G; gx++) {
+      let m9 = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = (gy + dy + G) % G;
+        const row = ny * G;
+        for (let dx = -1; dx <= 1; dx++) m9 += cellMass[row + ((gx + dx + G) % G)];
+      }
+      if (m9 > bestM) { bestM = m9; bestC = gy * G + gx; }
+    }
+  }
+  if (bestM >= thresh && bestC >= 0) {
+    const px0 = bestC % G, py0 = (bestC / G) | 0;
+    const lx0 = BH.lastPeakC % G, ly0 = (BH.lastPeakC / G) | 0;
+    let dx = Math.abs(px0 - lx0); if (dx > G * 0.5) dx = G - dx;
+    let dy = Math.abs(py0 - ly0); if (dy > G * 0.5) dy = G - dy;
+    BH.streak = (BH.lastPeakC >= 0 && dx <= 1 && dy <= 1) ? BH.streak + 1 : 1;
+    BH.lastPeakC = bestC;
+    if (BH.streak >= 4) {
+      spawnBlackHole((px0 + 0.5) / G, (py0 + 0.5) / G, bestM);
+    }
+  } else {
+    BH.streak = 0;
+  }
+}
+
+function stepEventDirector() {
+  if (BH.cooldown > 0) BH.cooldown--;
+  if (BH.mode === 1) {
+    BH.steps++;
+    const V = Math.max(VREF, 1e-4);
+    BH.q = clamp((BH.mAcc + 0.35 * BH.eAcc / (V * V)) / BH.mTarget, 0, 1);
+    if ((BH.q >= 1 && BH.steps >= 24) || BH.steps >= 180) {
+      triggerBigBang();
+    }
+    return;
+  }
+  if (BH.mode === 2) {
+    BH.steps++;
+    BH.front += 0.45 * BH.rSnap;
+    BH.flash *= 0.78;
+    if (BH.front > BH.rEnd + BH.rSnap) {
+      BH.mode = 0;
+      BH.cooldown = 1200;
+      EV.nextT = simT + 65 + Math.random() * 85;
+    }
+    return;
+  }
+
+  // Update active rare event
+  if (EV.active) {
+    EV.t += 1 / 60;
+    if (EV.active === "eclipse") {
+      if (EV.t < 2.0) { EV.eEnv = smoothstep(EV.t / 2.0); EV.eSnap = 0; }
+      else if (EV.t < 8.5) { EV.eEnv = 1; EV.eSnap = 0; }
+      else {
+        EV.eEnv = 1 - smoothstep((EV.t - 8.5) / 0.5);
+        EV.eSnap = 0.38 * Math.exp(-(EV.t - 8.5) / 0.9);
+      }
+      setStatus("Glass Eclipse");
+    } else if (EV.active === "chladni") {
+      if (EV.t < 2.5) { EV.cEnv = smoothstep(EV.t / 2.5); EV.phx = EV.phx0; EV.phy = EV.phy0; }
+      else if (EV.t < 6.5) { EV.cEnv = 1; }
+      else if (EV.t < 8.2) {
+        EV.cEnv = 1;
+        const u = smoothstep((EV.t - 6.5) / 1.4);
+        EV.phx = EV.phx0 + u * Math.PI * 0.5;
+        EV.phy = EV.phy0 + u * Math.PI * 0.5;
+      } else {
+        EV.cEnv = 1 - smoothstep((EV.t - 8.2) / 4.3);
+      }
+      setStatus("Chladni Tide");
+    } else if (EV.active === "leviathan") {
+      const stepD = 0.115 / 60;
+      EV.lx += EV.hx * stepD;
+      EV.ly += EV.hy * stepD;
+      EV.lDist += stepD;
+      setStatus("Rogue Leviathan");
+    }
+    if (EV.t >= EV.dur) {
+      EV.active = null;
+      EV.eEnv = 0; EV.eSnap = 0; EV.cEnv = 0;
+      EV.nextT = simT + 55 + Math.random() * 95;
+    }
+    return;
+  }
+
+  // Schedule next rare event
+  if (simT >= EV.nextT) {
+    if (T.regime === "boil" || C.storm > 0.35) { EV.nextT = simT + 6; return; }
+    const pool = [
+      { id: "eclipse", w: 0.28 },
+      { id: "chladni", w: T.D < 2.6 ? 0.36 : 0.24 },
+      { id: "leviathan", w: T.D > 2.2 ? 0.36 : 0.24 },
+      { id: "blackHole", w: BH.cooldown === 0 ? 0.22 : 0 },
+    ].filter((x) => x.w > 0 && x.id !== EV.last);
+    let tot = 0; for (const p of pool) tot += p.w;
+    let r = Math.random() * tot, pick = pool[0].id;
+    for (const p of pool) { r -= p.w; if (r <= 0) { pick = p.id; break; } }
+    EV.last = pick;
+    EV.t = 0;
+    if (pick === "blackHole") {
+      // Collapse the densest current cell
+      let bestC = 0;
+      for (let c = 1; c < G * G; c++) if (oCount[c] > oCount[bestC]) bestC = c;
+      spawnBlackHole(((bestC % G) + 0.5) / G, (((bestC / G) | 0) + 0.5) / G, Math.max(30, oCount[bestC] * 3));
+    } else if (pick === "eclipse") {
+      EV.active = "eclipse"; EV.dur = 11.5; EV.eEnv = 0; EV.eSnap = 0;
+    } else if (pick === "chladni") {
+      EV.active = "chladni"; EV.dur = 12.5; EV.cEnv = 0;
+      const pair = CHLADNI_MODES[(Math.random() * CHLADNI_MODES.length) | 0];
+      EV.mx = pair[0]; EV.my = pair[1];
+      EV.phx0 = Math.random() * 6.2831853; EV.phy0 = Math.random() * 6.2831853;
+      EV.phx = EV.phx0; EV.phy = EV.phy0;
+    } else if (pick === "leviathan") {
+      EV.active = "leviathan"; EV.dur = 11.3; EV.lDist = 0;
+      const ang = Math.random() * 6.2831853;
+      EV.hx = Math.cos(ang); EV.hy = Math.sin(ang);
+      const cx = 0.3 + Math.random() * 0.4, cy = 0.3 + Math.random() * 0.4;
+      EV.lx = cx - EV.hx * 0.65; EV.ly = cy - EV.hy * 0.65;
+    }
   }
 }
 
@@ -746,11 +955,12 @@ function beginSuccession() {
 }
 
 function compose() {
+  const eMul = EV.active === "eclipse" ? ((1 - 0.96 * EV.eEnv) + EV.eSnap) : 1;
   for (let i = 0; i < K; i++) {
     for (let j = 0; j < K; j++) {
       const S = 0.5 * (base[i][j] + base[j][i]);
       const A = 0.5 * (base[i][j] - base[j][i]) + C.tw[i][j];
-      const v = clamp(C.sig * S + C.glue + C.chi * A + (i === j ? C.diag[i] : 0), -1.2, 1.2);
+      const v = clamp(C.sig * S + C.glue + C.chi * A + (i === j ? C.diag[i] : 0), -1.2, 1.2) * eMul;
       matrix[i][j] = v;
       MF[i * 6 + j] = v;
     }
@@ -938,6 +1148,7 @@ function nudgeMutation() {
 }
 
 function stepDrift(dtMs) {
+  if (EV.active === "eclipse") return;
   if (holdRemaining > 0) {
     holdRemaining -= dtMs;
     C.storm *= 0.98;
@@ -1137,6 +1348,7 @@ function sortParticles() {
     vx2[dst] = vx[i]; vy2[dst] = vy[i];
     kind2[dst] = kind[i]; th2[dst] = th[i];
     aiA2[dst] = aiA[i]; qs2[dst] = qs[i]; qGlow2[dst] = qGlow[i];
+    colSpark2[dst] = colSpark[i]; bhHit2[dst] = bhHit[i];
   }
   let t;
   t = px; px = px2; px2 = t;
@@ -1148,6 +1360,8 @@ function sortParticles() {
   t = aiA; aiA = aiA2; aiA2 = t;
   t = qs; qs = qs2; qs2 = t;
   t = qGlow; qGlow = qGlow2; qGlow2 = t;
+  t = colSpark; colSpark = colSpark2; colSpark2 = t;
+  t = bhHit; bhHit = bhHit2; bhHit2 = t;
 
   for (let e = 0; e < spCount; e++) {
     spA[e] = oldToNew[spA[e]];
@@ -1156,23 +1370,37 @@ function sortParticles() {
 }
 
 function buildLUT() {
+  const eEnv = EV.active === "eclipse" ? EV.eEnv : 0;
+  const repScale = 1 - 0.55 * eEnv;
+  const coreK = new Float64Array(K);
   for (let s = 0; s < K; s++) {
     const b = clamp(BETA + betaOffK[s], 0.16, 0.46);
     const inv1b = 1 / (1 - b);
     const off = s * LSTRIDE;
+    const raOff = off * 2;
     for (let k = 0; k < LUT_N; k++) {
       const q = Math.sqrt((k + 0.5) / LUT_N);
-      REP[off + k] = q < b ? (q / b - 1) / q : 0;
+      RA[raOff + k * 2] = q < b ? ((q / b - 1) / q) * repScale : 0;
       const h = q < b ? 0 : 1 - Math.abs(2 * q - 1 - b) * inv1b;
       HT[off + k] = h;
-      ATT[off + k] = h / q;
+      RA[raOff + k * 2 + 1] = h / q;
       PHW[off + k] = 1 - q;
     }
-    REP[off + LUT_N] = 0; ATT[off + LUT_N] = 0; HT[off + LUT_N] = 0; PHW[off + LUT_N] = 0;
+    RA[raOff + LUT_N * 2] = 0; RA[raOff + LUT_N * 2 + 1] = 0;
+    HT[off + LUT_N] = 0; PHW[off + LUT_N] = 0;
     const rk = R_MAX * reachK[s];
     lutSK[s] = LUT_N / (rk * rk);
     invRK[s] = 1 / rk;
-    fricK[s] = clamp(FRICTION + fricOffK[s], 0.72, 0.935);
+    coreK[s] = 0.75 * rk * b;
+    let fk = clamp(FRICTION + fricOffK[s], 0.72, 0.935);
+    if (eEnv > 0) fk += (0.996 - fk) * eEnv;
+    fricK[s] = fk;
+  }
+  for (let a = 0; a < K; a++) {
+    for (let b = 0; b < K; b++) {
+      const cr = coreK[a] < coreK[b] ? coreK[a] : coreK[b];
+      coreR2[a * 6 + b] = cr * cr;
+    }
   }
 }
 
@@ -1215,8 +1443,8 @@ function makeKernel(m) {
   const P = m & 1, A = m & 2, Q = m & 4, V = m & 8, S = m & 16;
   const src = `
   const {XY,kind,vx,vy,cth,sth,aiA2,CHIP,QG,FX,FY,CN,CC,RL,SW,SVX,SVY,PSa,PWa,oStart,oCount,
-         REP,ATT,PHW,HT,MF,SEL,TGT,lutSK,spCand,spCandD2,spDeg,spNb0,spNb1,lineData} = ctx;
-  const gG=ctx.G, LN=ctx.LN, LS=ctx.LS, convR2=ctx.convR2, alR2=ctx.alR2, invAlR2=1/alR2;
+         RA,PHW,HT,MF,SEL,TGT,lutSK,spCand,spCandD2,spDeg,spNb0,spNb1,lineData} = ctx;
+  const gG=ctx.G, R2=ctx.R2, LN=ctx.LN, LS=ctx.LS, convR2=ctx.convR2, alR2=ctx.alR2, invAlR2=1/alR2;
   const lineLo=ctx.lineLo, lineHi=ctx.lineHi, ca=ctx.ca, sa=ctx.sa, PJ=ctx.PJ, spMinD2=ctx.spMinD2, spMaxD2=ctx.spMaxD2;
   const CAP=ctx.CAP, frame=ctx.frame, MAXL=ctx.MAXL;
   let lineCount=0;
@@ -1242,12 +1470,13 @@ function makeKernel(m) {
         for (let j=(n===0?i+1:js)+off; j<je; j+=st) {
           const rx=XY[2*j]-xs, ry=XY[2*j+1]-ys;
           const d2=rx*rx+ry*ry;
+          if (d2>=R2) continue;
           const kj=kind[j];
           let li=(d2*lutSi)|0; li = li < LN ? li : LN;
           let lj=(d2*lutSK[kj])|0; lj = lj < LN ? lj : LN;
           const ii=offI+li, jj=kj*LS+lj;
-          const repI=REP[ii], attI=ATT[ii];
-          const repJ=REP[jj], attJ=ATT[jj];
+          const repI=RA[ii*2], attI=RA[ii*2+1];
+          const repJ=RA[jj*2], attJ=RA[jj*2+1];
           let aij=MF[ki6+kj], aji=MF[kj*6+ki];
           ${Q ? "if (kj===ki){aij*=qgI;aji*=QG[j];}" : ""}
           ${P ? `{const cj=cth[j], sj=sth[j];
@@ -1302,11 +1531,99 @@ function runKernel(mask) {
   return fn(kctx);
 }
 
+function runFastCollisions() {
+  const V = Math.max(VREF, 1e-4);
+  const vMin2 = (0.75 * V) * (0.75 * V);
+  const limit = BH.mode === 1 ? 96 : MAX_FAST;
+  let nFast = 0;
+  // Collect up to 128 fastest particles (stride spreads sampling across the whole canvas)
+  const scanStride = Nact > 2048 ? 3 : 1;
+  const startOff = frame % scanStride;
+  for (let i = startOff; i < Nact; i += scanStride) {
+    const s2 = vx[i] * vx[i] + vy[i] * vy[i];
+    if (s2 > vMin2) {
+      fastIdx[nFast++] = i;
+      if (nFast >= limit) break;
+    }
+  }
+  if (!nFast) return;
+
+  colEpoch++;
+  const bhActive = BH.mode === 1;
+  const bhH = bhActive ? R_MAX * (0.30 + 0.35 * BH.q) : 0;
+  const bhH2 = bhH * bhH;
+  let bhImpactE = 0;
+
+  for (let f = 0; f < nFast; f++) {
+    const i = fastIdx[f];
+    if (colStamp[i] === colEpoch) continue;
+    const xi = px[i], yi = py[i], ki = kind[i], ki6 = ki * 6;
+    const vxi = vx[i], vyi = vy[i];
+    let gx = (xi * G) | 0, gy = (yi * G) | 0;
+    if (gx >= G) gx = G - 1;
+    if (gy >= G) gy = G - 1;
+
+    let bestJ = -1, bestA = 0.9 * V, bestNx = 0, bestNy = 0, bestRx = 0, bestRy = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      let ny = gy + dy, sy = 0;
+      if (ny < 0) { ny += G; sy = -1; } else if (ny >= G) { ny -= G; sy = 1; }
+      const row = ny * G;
+      for (let dx = -1; dx <= 1; dx++) {
+        let nx = gx + dx, sx = 0;
+        if (nx < 0) { nx += G; sx = -1; } else if (nx >= G) { nx -= G; sx = 1; }
+        const c = row + nx;
+        const js = oStart[c], je = js + oCount[c];
+        const xs = xi - sx, ys = yi - sy;
+        for (let j = js; j < je; j++) {
+          if (j === i || colStamp[j] === colEpoch) continue;
+          const rx = px[j] - xs, ry = py[j] - ys;
+          const d2 = rx * rx + ry * ry;
+          if (d2 <= 1e-12 || d2 >= coreR2[ki6 + kind[j]]) continue;
+          const invD = 1 / Math.sqrt(d2);
+          const unx = rx * invD, uny = ry * invD;
+          const a = (vxi - vx[j]) * unx + (vyi - vy[j]) * uny;
+          if (a > bestA) {
+            bestA = a; bestJ = j; bestNx = unx; bestNy = uny; bestRx = rx; bestRy = ry;
+          }
+        }
+      }
+    }
+
+    if (bestJ >= 0) {
+      const j = bestJ;
+      colStamp[i] = colEpoch;
+      colStamp[j] = colEpoch;
+      const wi = invMassK[ki], wj = invMassK[kind[j]];
+      const hyper = bestA >= 2.5 * V;
+      const e = hyper ? 0.2 : 1.0;
+      const J = (1 + e) * bestA / (wi + wj);
+      vx[i] -= J * wi * bestNx; vy[i] -= J * wi * bestNy;
+      vx[j] += J * wj * bestNx; vy[j] += J * wj * bestNy;
+      const sp = hyper ? 1.0 : clamp(0.25 + 0.25 * (bestA - 0.9 * V) / (1.6 * V), 0.25, 0.55);
+      if (sp > colSpark[i]) colSpark[i] = sp;
+      if (sp > colSpark[j]) colSpark[j] = sp;
+      if (hyper && bhActive && bhImpactE < 2 * V * V) {
+        let mx = xi + 0.5 * bestRx - BH.x, my = yi + 0.5 * bestRy - BH.y;
+        if (mx > 0.5) mx -= 1; else if (mx < -0.5) mx += 1;
+        if (my > 0.5) my -= 1; else if (my < -0.5) my += 1;
+        if (mx * mx + my * my < bhH2) {
+          const loss = 0.5 * (1 - e * e) * bestA * bestA / (wi + wj);
+          bhImpactE += loss;
+          BH.eAcc += loss;
+        }
+      }
+    }
+  }
+}
+
 function step() {
   sortParticles();
+  checkOrganicCollapse();
+  stepEventDirector();
 
-  const doSprings = springG > 0.02;
-  const doAlign = alignG > 0.005;
+  const doSprings = springG > 0.02 && BH.mode === 0;
+  const effAlign = EV.active === "chladni" ? Math.max(alignG, 0.08 * EV.cEnv) : alignG;
+  const doAlign = effAlign > 0.005;
   const doPhase = PK > 1e-4 || Math.abs(PJ) > 1e-4;
   const doQuorum = quorumG > 0.02;
   const doConv = convLambda > 1e-4;
@@ -1346,13 +1663,13 @@ function step() {
   kctx.CN = CN; kctx.CC = CC; kctx.RL = RL;
   kctx.SW = SW; kctx.SVX = SVX; kctx.SVY = SVY; kctx.PSa = PSa; kctx.PWa = PWa;
   kctx.oStart = oStart; kctx.oCount = oCount;
-  kctx.REP = REP; kctx.ATT = ATT; kctx.PHW = PHW; kctx.HT = HT;
+  kctx.RA = RA; kctx.PHW = PHW; kctx.HT = HT;
   kctx.MF = MF; kctx.SEL = SEL; kctx.TGT = TGT; kctx.lutSK = lutSK;
   kctx.spCand = spCand; kctx.spCandD2 = spCandD2; kctx.spDeg = spDeg; kctx.spNb0 = spNb0; kctx.spNb1 = spNb1;
   kctx.lineData = lineData;
-  kctx.G = G; kctx.LN = LUT_N; kctx.LS = LSTRIDE; kctx.convR2 = convR2; kctx.alR2 = alR2;
+  kctx.G = G; kctx.R2 = R2; kctx.LN = LUT_N; kctx.LS = LSTRIDE; kctx.convR2 = convR2; kctx.alR2 = alR2;
   kctx.lineLo = lineLo; kctx.lineHi = lineHi; kctx.ca = ca; kctx.sa = sa; kctx.PJ = PJ;
-  kctx.spMinD2 = spMinD2; kctx.spMaxD2 = spMaxD2; kctx.CAP = MAX_PER_CELL; kctx.frame = frame; kctx.MAXL = MAX_LINES;
+  kctx.spMinD2 = spMinD2; kctx.spMaxD2 = spMaxD2; kctx.CAP = capPerCell; kctx.frame = frame; kctx.MAXL = MAX_LINES;
 
   const mask = (doPhase ? 1 : 0) | (doAlign ? 2 : 0) | (doQuorum ? 4 : 0) | (doConv ? 8 : 0) | (doSprings ? 16 : 0);
   lineCount = runKernel(mask);
@@ -1362,10 +1679,31 @@ function step() {
   const phaseNoise = 0.14 * C.storm;
   const invRho0 = 1 / (Nact * Math.PI * convR2);
   const on = qOn - 0.55 * C.storm;
+  const V = Math.max(VREF, 1e-4);
+  const maxV = Math.min(6 * V, 0.25 * R_MAX / DT);
+  const maxV2 = maxV * maxV;
+
+  // Precompute active cosmic event constants
+  const bhAccrete = BH.mode === 1;
+  const bhBang = BH.mode === 2;
+  const bhH = bhAccrete ? R_MAX * (0.30 + 0.35 * BH.q) : 0;
+  const bhH2 = bhH * bhH;
+  const bhR = Math.min(5 * R_MAX, 0.30), bhR2 = bhR * bhR;
+  const bhSoft2 = (0.5 * bhH) * (0.5 * bhH);
+  let bhCaptured = 0;
+  const bangReach = bhBang ? BH.front + 0.4 * BH.rSnap : 0;
+  const bangReach2 = bangReach * bangReach;
+
+  const doChladni = EV.active === "chladni" && EV.cEnv > 0.01;
+  const cAmp = doChladni ? (4.8 * EV.cEnv) / Math.max(EV.mx, EV.my) : 0;
+  const cPhx = EV.phx * (SIN_N / 6.2831853), cPhy = EV.phy * (SIN_N / 6.2831853);
+  const doLev = EV.active === "leviathan";
+  const levR = 0.082 * (SCALE / 0.35), levR2 = levR * levR;
   let maxS2 = 1e-10;
 
   for (let i = 0; i < Nact; i++) {
-    const xi = px[i], yi = py[i], ki = kind[i];
+    let xi = px[i], yi = py[i];
+    const ki = kind[i];
     const invRi = invRK[ki];
     let fx = spFx[i] + FX[i] * invRi, fy = spFy[i] + FY[i] * invRi;
 
@@ -1389,15 +1727,96 @@ function step() {
         fx += (rx / dist) * s; fy += (ry / dist) * s;
       }
     }
+    if (doChladni) {
+      const ix = ((xi * EV.mx * SIN_N + cPhx) | 0) & (SIN_N - 1);
+      const iy = ((yi * EV.my * SIN_N + cPhy) | 0) & (SIN_N - 1);
+      const sx = SIN_LUT[ix], cx = SIN_LUT[(ix + 64) & (SIN_N - 1)];
+      const sy = SIN_LUT[iy], cy = SIN_LUT[(iy + 64) & (SIN_N - 1)];
+      const phi = cx * cy;
+      fx += cAmp * phi * EV.mx * sx * cy;
+      fy += cAmp * phi * EV.my * cx * sy;
+      const absPhi = phi < 0 ? -phi : phi;
+      if (absPhi < 0.16) {
+        const g = (1 - absPhi / 0.16) * 0.34 * EV.cEnv;
+        if (g > qGlow[i]) qGlow[i] = g;
+      }
+    }
+    if (doLev) {
+      const rx = xi - EV.lx, ry = yi - EV.ly;
+      if (rx > -0.32 && rx < 0.32 && ry > -0.32 && ry < 0.32) {
+        const along = rx * EV.hx + ry * EV.hy;
+        const perp = -rx * EV.hy + ry * EV.hx;
+        const d2 = rx * rx + ry * ry;
+        if (d2 < levR2 && d2 > 1e-8) {
+          const d = Math.sqrt(d2), invD = 1 / d;
+          const s = 16.5 * Math.pow(1 - d / levR, 1.4);
+          fx += rx * invD * s + (along > 0 ? 3.5 * EV.hx : 0);
+          fy += ry * invD * s + (along > 0 ? 3.5 * EV.hy : 0);
+          if (0.75 > qGlow[i]) qGlow[i] = 0.75;
+        } else if (along < 0 && along > -0.28 && perp > -0.115 && perp < 0.115) {
+          const curlS = (perp >= 0 ? 1 : -1) * Math.sin(along * 28) * 3.2 * (1 + along / 0.28);
+          fx += (-EV.hy * curlS - EV.hx * 0.8);
+          fy += (EV.hx * curlS - EV.hy * 0.8);
+          if (0.42 > qGlow[i]) qGlow[i] = 0.42;
+        }
+      }
+    }
 
     const fdtM = fdt * invMassK[ki];
     let nvx = vx[i] * fricK[ki] + fx * fdtM;
     let nvy = vy[i] * fricK[ki] + fy * fdtM;
     if (doAlign && SW[i] > 0) {
-      const kAl = alignG / (SW[i] + 2);
+      const kAl = effAlign / (SW[i] + 2);
       nvx += kAl * (SVX[i] - SW[i] * vx[i]);
       nvy += kAl * (SVY[i] - SW[i] * vy[i]);
     }
+
+    // Black Hole accretion pull & horizon capture
+    if (bhAccrete) {
+      let rx = xi - BH.x, ry = yi - BH.y;
+      if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+      if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+      const d2 = rx * rx + ry * ry;
+      if (d2 < bhH2 && bhCaptured < 8) {
+        bhCaptured++;
+        const m = massK[ki];
+        BH.mAcc += m;
+        BH.eAcc += 0.5 * m * (nvx * nvx + nvy * nvy);
+        const ang = Math.random() * 6.2831853;
+        const rOut = bhR + 0.5 * R_MAX;
+        xi = BH.x + Math.cos(ang) * rOut;
+        yi = BH.y + Math.sin(ang) * rOut;
+        nvx = -Math.sin(ang) * BH.spin * 0.3 * V;
+        nvy =  Math.cos(ang) * BH.spin * 0.3 * V;
+        qs[i] = 0; qGlow[i] = 0; colSpark[i] = 0;
+      } else if (d2 < bhR2) {
+        const d = Math.sqrt(d2);
+        const invU = 1 / Math.sqrt(d2 + bhSoft2);
+        const ux = rx * invU, uy = ry * invU;
+        const ff = (1 - d / bhR);
+        const vf = V * ff * ff;
+        nvx += vf * (-0.55 * ux - 0.38 * BH.spin * uy);
+        nvy += vf * (-0.55 * uy + 0.38 * BH.spin * ux);
+      }
+    } else if (bhBang && bhHit[i] !== BH.bangId) {
+      let rx = xi - BH.x, ry = yi - BH.y;
+      if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+      if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+      const d2 = rx * rx + ry * ry;
+      if (d2 <= bangReach2) {
+        bhHit[i] = BH.bangId;
+        const d = Math.sqrt(d2);
+        let ux, uy;
+        if (d > 1e-6) { ux = rx / d; uy = ry / d; }
+        else { const a = (i * 2.3999632) % 6.2831853; ux = Math.cos(a); uy = Math.sin(a); }
+        const falloff = clamp(1 - 0.75 * d / BH.rEnd, 0.15, 1);
+        const blast = 3.5 * BH.vSnap * falloff;
+        nvx += ux * blast;
+        nvy += uy * blast;
+        colSpark[i] = 1.0;
+      }
+    }
+
     if (doPhase) {
       let t = th[i] + omK[ki] + (PK * 0.45) * PSa[i] / (PWa[i] + 1) + phaseNoise * (Math.random() - 0.5);
       if (t > Math.PI) t -= 6.2831853; else if (t < -Math.PI) t += 6.2831853;
@@ -1415,19 +1834,37 @@ function step() {
       qs[i] = 0;
     }
     qGlow[i] *= 0.88;
+    colSpark[i] *= 0.82;
 
-    let nk = ki;
-    if (doConv) nk = (CC[i] > 0 && Math.random() < convLambda * CC[i] / (CN[i] + 4)) ? TGT[ki] : ki;
-
-    let x = xi + nvx * DT, y = yi + nvy * DT;
-    if (x !== x || y !== y) { x = Math.random(); y = Math.random(); nvx = 0; nvy = 0; }
-    if (x < 0) x += 1; else if (x >= 1) x -= 1;
-    if (y < 0) y += 1; else if (y >= 1) y -= 1;
-    px[i] = x; py[i] = y;
-    vx[i] = nvx; vy[i] = nvy;
-    if (doConv) kind[i] = nk;
+    if (!Number.isFinite(nvx) || !Number.isFinite(nvy)) { nvx = 0; nvy = 0; }
     const s2 = nvx * nvx + nvy * nvy;
+    if (s2 > maxV2) {
+      const sc = maxV / Math.sqrt(s2);
+      nvx *= sc; nvy *= sc;
+    }
+
+    vx[i] = nvx; vy[i] = nvy;
+    px[i] = xi; py[i] = yi;
+    if (doConv) kind[i] = (CC[i] > 0 && Math.random() < convLambda * CC[i] / (CN[i] + 4)) ? TGT[ki] : ki;
+  }
+
+  // Off-kernel velocity-dependent collisions over fastest particles (~0.06 ms)
+  runFastCollisions();
+
+  // Final position integration + global speed clamp + NaN guard
+  for (let i = 0; i < Nact; i++) {
+    let nvx = vx[i], nvy = vy[i];
+    const s2 = nvx * nvx + nvy * nvy;
+    if (s2 > maxV2) {
+      const sc = maxV / Math.sqrt(s2);
+      nvx *= sc; nvy *= sc;
+      vx[i] = nvx; vy[i] = nvy;
+    }
     if (s2 > maxS2) maxS2 = s2;
+    let x = px[i] + nvx * DT, y = py[i] + nvy * DT;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) { x = Math.random(); y = Math.random(); vx[i] = 0; vy[i] = 0; }
+    else { x -= Math.floor(x); y -= Math.floor(y); }
+    px[i] = x; py[i] = y;
   }
   lastMaxS2 = maxS2;
 
@@ -1459,6 +1896,46 @@ function draw2DFallback() {
   }
 }
 
+function drawDisc(cx, cy, r, rC, gC, bC, aC) {
+  const segs = 40;
+  let o = 0;
+  fxData[o++] = cx; fxData[o++] = cy;
+  const aspect = W / Math.max(1, H);
+  const rx = r / Math.max(1, aspect), ry = r;
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * 6.2831853;
+    fxData[o++] = cx + Math.cos(a) * rx;
+    fxData[o++] = cy + Math.sin(a) * ry;
+  }
+  gl.useProgram(progLine);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufFx);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, fxData.subarray(0, o));
+  gl.enableVertexAttribArray(locLinePos);
+  gl.vertexAttribPointer(locLinePos, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform4f(locLineCol, rC, gC, bC, aC);
+  gl.drawArrays(gl.TRIANGLE_FAN, 0, segs + 2);
+}
+
+function drawRing(cx, cy, rIn, rOut, a0, a1, rC, gC, bC, aC) {
+  const segs = 48;
+  let o = 0;
+  const aspect = W / Math.max(1, H);
+  const invA = 1 / Math.max(1, aspect);
+  for (let i = 0; i <= segs; i++) {
+    const a = a0 + (i / segs) * (a1 - a0);
+    const ca = Math.cos(a) * invA, sa = Math.sin(a);
+    fxData[o++] = cx + ca * rIn;  fxData[o++] = cy + sa * rIn;
+    fxData[o++] = cx + ca * rOut; fxData[o++] = cy + sa * rOut;
+  }
+  gl.useProgram(progLine);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufFx);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, fxData.subarray(0, o));
+  gl.enableVertexAttribArray(locLinePos);
+  gl.vertexAttribPointer(locLinePos, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform4f(locLineCol, rC, gC, bC, aC);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, (segs + 1) * 2);
+}
+
 function draw() {
   if (!glReady || glLost) { draw2DFallback(); return; }
 
@@ -1466,8 +1943,13 @@ function draw() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, trailFbo);
   gl.viewport(0, 0, fboW, fboH);
 
-  // Fade previous trail cleanly via multiplicative blend
-  const effectiveTrail = clamp(trailAlpha + 0.06 * C.storm, 0.06, 0.24);
+  // Fade previous trail cleanly via multiplicative blend (modulated by rare events)
+  let effectiveTrail = clamp(trailAlpha + 0.06 * C.storm, 0.06, 0.24);
+  if (EV.active === "eclipse") {
+    effectiveTrail = effectiveTrail * (1 - EV.eEnv) + 0.028 * EV.eEnv + (EV.t > 8.5 && EV.t < 9.8 ? 0.05 : 0);
+  } else if (EV.active === "chladni") {
+    effectiveTrail *= (1 - 0.28 * EV.cEnv);
+  }
   gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
   gl.useProgram(progFade);
   gl.bindBuffer(gl.ARRAY_BUFFER, bufQuad);
@@ -1510,7 +1992,8 @@ function draw() {
   const invSpeedRef = 1 / speedRef;
   const scaleSize = Math.sqrt(10000 / Nact);
   const baseSize = Math.max(1.8, Math.min(W, H) * 0.0024 * scaleSize) * DPR * trailScale;
-  const gBase = glowAlpha * 1.4;
+  const eBoostMul = EV.active === "eclipse" ? (1 - 0.35 * EV.eEnv + 1.3 * EV.eSnap) : 1;
+  const gBase = glowAlpha * 1.4 * eBoostMul;
 
   for (let i = 0, o = 0; i < Nact; i++, o += 5) {
     const s = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
@@ -1522,12 +2005,12 @@ function draw() {
       f *= f; f *= f; f *= f; f *= f; f *= f;
       if (f > 0.65) spark = f;
     }
-    const qBoost = qGlow[i] * 0.5 + (qs[i] ? 0.14 : 0);
+    const qBoost = qGlow[i] * 0.5 + (qs[i] ? 0.14 : 0) + colSpark[i] * 0.65;
     ptData[o]     = px[i];
     ptData[o + 1] = py[i];
-    ptData[o + 2] = baseSize * KIND_R[kind[i]] * (0.85 + 0.55 * ec + 1.15 * spark);
+    ptData[o + 2] = baseSize * KIND_R[kind[i]] * (0.85 + 0.55 * ec + 1.15 * spark + 0.55 * colSpark[i]);
     ptData[o + 3] = kind[i];
-    ptData[o + 4] = gBase * (ec > 0.45 ? ec : 0) + spark * 0.9 + qBoost;
+    ptData[o + 4] = Math.min(2.5, gBase * (ec > 0.45 ? ec : 0) + spark * 0.9 + qBoost);
   }
 
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -1549,6 +2032,13 @@ function draw() {
   gl.disableVertexAttribArray(locPtKind);
   gl.disableVertexAttribArray(locPtBoost);
 
+  // Erase trail inside black hole event horizon
+  if (BH.mode === 1) {
+    const h = R_MAX * (0.30 + 0.35 * BH.q);
+    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+    drawDisc(BH.x, BH.y, h, 0, 0, 0, 1.0);
+  }
+
   // 4. Composite trail FBO + background + vignette to screen
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, canvas.width, canvas.height);
@@ -1563,6 +2053,29 @@ function draw() {
   gl.uniform3f(locBlitBg, bgRGB[0] / 255, bgRGB[1] / 255, bgRGB[2] / 255);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   gl.enable(gl.BLEND);
+
+  // 5. Overlay crisp cosmic event geometry (Black Hole void & accretion arcs / Big Bang ring)
+  if (BH.mode === 1) {
+    const h = R_MAX * (0.30 + 0.35 * BH.q);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    drawDisc(BH.x, BH.y, h * 0.96, 0.005, 0.008, 0.014, 0.98);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    const spinA = BH.steps * 0.09 * BH.spin;
+    const bright = 0.35 + 0.60 * BH.q;
+    const c1 = colRGB[0], c2 = colRGB[2];
+    drawRing(BH.x, BH.y, h * 0.96, h * 1.18, 0, 6.2831853, c2[0] / 255, c2[1] / 255, c2[2] / 255, bright * 0.45);
+    drawRing(BH.x, BH.y, h * 1.04, h * 1.38, spinA, spinA + 2.2, c1[0] / 255, c1[1] / 255, c1[2] / 255, bright * 0.78);
+    drawRing(BH.x, BH.y, h * 1.12, h * 1.52, spinA + 3.1, spinA + 4.9, 1.0, 0.94, 0.82, bright * 0.65);
+  } else if (BH.mode === 2) {
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    const fade = clamp(1 - BH.front / (BH.rEnd + BH.rSnap), 0, 1);
+    const rOut = BH.front + 0.25 * BH.rSnap;
+    const rIn = Math.max(0.002, rOut - 0.55 * BH.rSnap * (0.4 + 0.6 * fade));
+    drawRing(BH.x, BH.y, rIn, rOut, 0, 6.2831853, 1.0, 0.96, 0.88, fade * 0.72);
+    if (BH.flash > 0.04) {
+      drawDisc(BH.x, BH.y, BH.rSnap * (0.8 + 1.2 * (1 - BH.flash)), 1.0, 0.98, 0.92, BH.flash * 0.85);
+    }
+  }
 }
 
 // Fixed 60 Hz simulation step (saves 2x CPU on 120 Hz ProMotion displays)
