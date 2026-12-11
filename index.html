@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Edge of Chaos</title>
-<meta name="description" content="Autonomous WebGL 2D Particle Life terrarium with 10,000 micro-particles, 6 interaction channels, shifting biomes, and autonomous homeostasis.">
+<meta name="description" content="Autonomous WebGL 2D Particle Life terrarium with adaptive 10,000-particle similarity scaling, half-pair LUT physics, 6 interaction channels, shifting biomes, and homeostasis.">
 <meta property="og:title" content="Edge of Chaos">
-<meta property="og:description" content="Twelve self-organizing ecosystems with 10,000 micro-particles, chiral spin, elastic springs, flocking, firefly phases, and quorum breathing.">
+<meta property="og:description" content="Twelve self-organizing ecosystems with chiral spin, elastic springs, flocking, firefly phases, quorum breathing, and autonomous homeostasis.">
 <meta property="og:image" content="https://villhard.github.io/edge-of-chaos/atlas.png">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -21,10 +21,6 @@
   canvas {
     display: block; width: 100%; height: 100%;
     cursor: crosshair;
-  }
-  body::after {
-    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 1;
-    background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0, 0, 0, 0.34) 100%);
   }
   .bar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
@@ -178,16 +174,20 @@ const WORLDS = [
 // PRESETS_END
 
 const K = 6;
-const N = 10000;
-const GRID = 32;
-const CELLS = GRID * GRID;
-const MAX_PER_CELL = 24; // bounds worst-case cost in ultra-dense clusters
-const SCALE = 0.35;      // ~10x smaller particle area, smooth 60 FPS with 10k micro-particles
+const MAX_N = 10000;
+const N_LEVELS = [10000, 7000, 5000, 3500, 2500];
+let nLevel = 0;
+let Nact = N_LEVELS[nLevel];
+let SCALE = 0.35; // Similarity law: SCALE = 0.35 * sqrt(10000 / Nact) keeps N * pi * R^2 constant
+const MAXG = 64;
+const MAX_PER_CELL = 24;
 const DT = 0.02;
 let R_MAX = 0.10 * SCALE;
 let BETA = 0.30;
 let FRICTION = 0.84;
 let FORCE_SCALE = 0.85 * SCALE;
+let VREF = 0.85 * SCALE * DT / (1 - 0.84);
+let G = 28;
 
 const WORLD_META = WORLDS.map((w) => {
   let num = 0, den = 0, diag = 0;
@@ -237,42 +237,91 @@ function mixPalette(t) {
   glowAlpha = a.glow + (b.glow - a.glow) * t;
 }
 
-// WebGL1 renderer (1 draw call for all 10k particles + GPU fade trails + GPU lines)
+// ------------------------------------------------------------------
+// WebGL1 renderer with persistent trail FBO (preserveDrawingBuffer: false)
+// + Canvas2D fallback if WebGL is unavailable or context lost
+// ------------------------------------------------------------------
 const canvas = document.getElementById("canvas");
-const gl = canvas.getContext("webgl", { alpha: false, antialias: false, depth: false, preserveDrawingBuffer: true });
-let W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 2);
+let gl = null;
+let ctx2d = null;
+let glReady = false;
+let glLost = false;
+let W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+let trailScale = 1.0;
+let fboW = 0, fboH = 0;
+
+let progFade, progLine, progPt, progBlit;
+let bufQuad, bufLine, bufPt, trailTex, trailFbo;
+let locFadePos, locFadeAlpha, locLinePos, locLineCol;
+let locPtPos, locPtSize, locPtKind, locPtBoost, locPtPal;
+let locBlitPos, locBlitTex, locBlitBg;
+
+const MAX_LINES = 1000;
+const lineData = new Float32Array(MAX_LINES * 4);
+let lineCount = 0;
+const ptData = new Float32Array(MAX_N * 5);
 
 function compileShader(type, src) {
   const s = gl.createShader(type);
   gl.shaderSource(s, src);
   gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    console.warn("Shader compile failed:", gl.getShaderInfoLog(s));
+    gl.deleteShader(s);
+    return null;
+  }
   return s;
 }
-function makeProgram(vs, fs) {
+
+function makeProgram(vsSrc, fsSrc) {
+  const vs = compileShader(gl.VERTEX_SHADER, vsSrc);
+  const fs = compileShader(gl.FRAGMENT_SHADER, fsSrc);
+  if (!vs || !fs) return null;
   const p = gl.createProgram();
-  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+  gl.attachShader(p, vs);
+  gl.attachShader(p, fs);
   gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    console.warn("Program link failed:", gl.getProgramInfoLog(p));
+    gl.deleteProgram(p);
+    return null;
+  }
   return p;
 }
 
-let progFade, progLine, progPt;
-let bufQuad, bufLine, bufPt;
-let locFadePos, locFadeCol, locLinePos, locLineCol;
-let locPtPos, locPtSize, locPtKind, locPtBoost, locPtPal;
-const MAX_LINES = 1000;
-const lineData = new Float32Array(MAX_LINES * 4);
-let lineCount = 0;
-// Per-particle vertex buffer: x, y, size, kind, boost (5 floats)
-const ptData = new Float32Array(N * 5);
+function createTrailFbo() {
+  if (!gl) return false;
+  fboW = Math.max(64, Math.floor(W * DPR * trailScale));
+  fboH = Math.max(64, Math.floor(H * DPR * trailScale));
+  if (trailTex) gl.deleteTexture(trailTex);
+  if (trailFbo) gl.deleteFramebuffer(trailFbo);
+  trailTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, trailTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, fboW, fboH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  trailFbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, trailFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, trailTex, 0);
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return ok;
+}
 
-if (gl) {
+function initGL() {
+  gl = canvas.getContext("webgl", { alpha: false, antialias: false, depth: false, preserveDrawingBuffer: false });
+  if (!gl) return false;
+
   progFade = makeProgram(
     `attribute vec2 aPos;
      void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`,
     `precision mediump float;
-     uniform vec4 uColor;
-     void main() { gl_FragColor = uColor; }`
+     uniform float uAlpha;
+     void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, uAlpha); }`
   );
   progLine = makeProgram(
     `attribute vec2 aPos;
@@ -300,17 +349,34 @@ if (gl) {
      varying vec3 vCol;
      varying float vBoost;
      void main() {
-       vec2 p = gl_PointCoord * 2.0 - 1.0;
-       float r2 = dot(p, p);
-       if (r2 > 1.0) discard;
-       float r = sqrt(r2);
-       float core = smoothstep(0.62, 0.22, r);
-       float halo = (1.0 - r) * (1.0 - r) * vBoost;
+       float r = length(gl_PointCoord * 2.0 - 1.0);
+       float core = 1.0 - smoothstep(0.22, 0.62, r);
+       float e = max(1.0 - r, 0.0);
+       float halo = e * e * vBoost;
        float a = clamp(core * 0.92 + halo, 0.0, 1.0);
-       vec3 col = vCol * (1.0 + halo * 0.65);
-       gl_FragColor = vec4(col, a);
+       gl_FragColor = vec4(vCol * (1.0 + halo * 0.6) * a, a);
      }`
   );
+  progBlit = makeProgram(
+    `attribute vec2 aPos;
+     varying vec2 vUv;
+     void main() {
+       vUv = aPos * 0.5 + 0.5;
+       gl_Position = vec4(aPos, 0.0, 1.0);
+     }`,
+    `precision mediump float;
+     uniform sampler2D uTex;
+     uniform vec3 uBg;
+     varying vec2 vUv;
+     void main() {
+       vec3 tr = texture2D(uTex, vUv).rgb;
+       vec2 d = vUv - vec2(0.5, 0.55);
+       float vig = 1.0 - smoothstep(0.32, 0.82, length(d)) * 0.34;
+       gl_FragColor = vec4((uBg + tr) * vig, 1.0);
+     }`
+  );
+
+  if (!progFade || !progLine || !progPt || !progBlit) return false;
 
   bufQuad = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, bufQuad);
@@ -325,7 +391,7 @@ if (gl) {
   gl.bufferData(gl.ARRAY_BUFFER, ptData.byteLength, gl.DYNAMIC_DRAW);
 
   locFadePos = gl.getAttribLocation(progFade, "aPos");
-  locFadeCol = gl.getUniformLocation(progFade, "uColor");
+  locFadeAlpha = gl.getUniformLocation(progFade, "uAlpha");
   locLinePos = gl.getAttribLocation(progLine, "aPos");
   locLineCol = gl.getUniformLocation(progLine, "uColor");
   locPtPos = gl.getAttribLocation(progPt, "aPos");
@@ -333,63 +399,108 @@ if (gl) {
   locPtKind = gl.getAttribLocation(progPt, "aKind");
   locPtBoost = gl.getAttribLocation(progPt, "aBoost");
   locPtPal = gl.getUniformLocation(progPt, "uPal");
+  locBlitPos = gl.getAttribLocation(progBlit, "aPos");
+  locBlitTex = gl.getUniformLocation(progBlit, "uTex");
+  locBlitBg = gl.getUniformLocation(progBlit, "uBg");
 
   gl.enable(gl.BLEND);
+  return createTrailFbo();
 }
 
 function clearScreen() {
-  if (!gl) return;
-  gl.clearColor(bgRGB[0] / 255, bgRGB[1] / 255, bgRGB[2] / 255, 1);
-  gl.clear(gl.COLOR_BUFFER_BIT);
+  if (glReady && !glLost) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trailFbo);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.clearColor(bgRGB[0] / 255, bgRGB[1] / 255, bgRGB[2] / 255, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  } else if (ctx2d) {
+    ctx2d.fillStyle = `rgb(${bgRGB[0]},${bgRGB[1]},${bgRGB[2]})`;
+    ctx2d.fillRect(0, 0, W, H);
+  }
 }
 
 function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.5);
   W = window.innerWidth;
   H = window.innerHeight;
   canvas.width = Math.floor(W * DPR);
   canvas.height = Math.floor(H * DPR);
-  if (gl) {
+  if (glReady && !glLost) {
+    createTrailFbo();
     gl.viewport(0, 0, canvas.width, canvas.height);
+    clearScreen();
+  } else if (ctx2d) {
+    ctx2d.setTransform(DPR, 0, 0, DPR, 0, 0);
     clearScreen();
   }
 }
+
+glReady = initGL();
+if (!glReady) {
+  ctx2d = canvas.getContext("2d");
+  nLevel = N_LEVELS.length - 1;
+  Nact = N_LEVELS[nLevel];
+  SCALE = 0.35 * Math.sqrt(10000 / Nact);
+}
 window.addEventListener("resize", resize);
+canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); glLost = true; });
+canvas.addEventListener("webglcontextrestored", () => { glLost = false; glReady = initGL(); resize(); });
 resize();
 
-// Spatial-sorted double-buffered particle arrays (cache-friendly contiguous cells)
-let px = new Float32Array(N), py = new Float32Array(N);
-let vx = new Float32Array(N), vy = new Float32Array(N);
-let kind = new Uint8Array(N), nextKind = new Uint8Array(N);
-let th = new Float32Array(N), aiA = new Float32Array(N);
-let qs = new Uint8Array(N), qGlow = new Float32Array(N);
+// ------------------------------------------------------------------
+// Particle arrays & P1 Half-Pair LUT Physics Kernel
+// ------------------------------------------------------------------
+let px = new Float32Array(MAX_N), py = new Float32Array(MAX_N);
+let vx = new Float32Array(MAX_N), vy = new Float32Array(MAX_N);
+let kind = new Uint8Array(MAX_N);
+let th = new Float32Array(MAX_N), aiA = new Float32Array(MAX_N);
+let qs = new Uint8Array(MAX_N), qGlow = new Float32Array(MAX_N);
 
-let px2 = new Float32Array(N), py2 = new Float32Array(N);
-let vx2 = new Float32Array(N), vy2 = new Float32Array(N);
-let kind2 = new Uint8Array(N);
-let th2 = new Float32Array(N), aiA2 = new Float32Array(N);
-let qs2 = new Uint8Array(N), qGlow2 = new Float32Array(N);
+let px2 = new Float32Array(MAX_N), py2 = new Float32Array(MAX_N);
+let vx2 = new Float32Array(MAX_N), vy2 = new Float32Array(MAX_N);
+let kind2 = new Uint8Array(MAX_N);
+let th2 = new Float32Array(MAX_N), aiA2 = new Float32Array(MAX_N);
+let qs2 = new Uint8Array(MAX_N), qGlow2 = new Float32Array(MAX_N);
 
-const cth = new Float32Array(N), sth = new Float32Array(N);
-const cellCount = new Int32Array(CELLS);
-const cellStart = new Int32Array(CELLS);
-const cellCursor = new Int32Array(CELLS);
-const oldToNew = new Int32Array(N);
+const XY = new Float64Array(2 * MAX_N);
+const cth = new Float32Array(MAX_N), sth = new Float32Array(MAX_N);
+const oCount = new Int32Array(MAXG * MAXG);
+const oStart = new Int32Array(MAXG * MAXG);
+const oCur = new Int32Array(MAXG * MAXG);
+const oldToNew = new Int32Array(MAX_N);
+
+// LUT force tables (2048 entries x 4 = 32 KB, fits cleanly in L1 cache)
+const LUT_N = 2048;
+const REP = new Float32Array(LUT_N + 2);
+const ATT = new Float32Array(LUT_N + 2);
+const PHW = new Float32Array(LUT_N + 2);
+const HT  = new Float32Array(LUT_N + 2);
+const MF  = new Float64Array(36);
+const SEL = new Float64Array(36);
+const TGT = new Int32Array(6);
+for (let a = 0; a < 6; a++) {
+  TGT[a] = (a + 1) % 6;
+  for (let b = 0; b < 6; b++) SEL[a * 6 + b] = a === b ? 1 : b === (a + 1) % 6 ? 0.35 : 0;
+}
+const FX = new Float64Array(MAX_N), FY = new Float64Array(MAX_N);
+const SW = new Float64Array(MAX_N), SVX = new Float64Array(MAX_N), SVY = new Float64Array(MAX_N);
+const CN = new Float64Array(MAX_N), CC = new Float64Array(MAX_N), RL = new Float64Array(MAX_N);
+const PSa = new Float64Array(MAX_N), PWa = new Float64Array(MAX_N);
+const CHIP = new Float64Array(MAX_N), QG = new Float64Array(MAX_N);
 
 // Channel 1: Temporary valence-limited elastic springs
 const MAX_SPRINGS = 900;
-const spA = new Int32Array(MAX_SPRINGS);
-const spB = new Int32Array(MAX_SPRINGS);
+const spA = new Int32Array(MAX_SPRINGS), spB = new Int32Array(MAX_SPRINGS);
 const spL = new Float32Array(MAX_SPRINGS);
-const spAge = new Uint16Array(MAX_SPRINGS);
-const spTtl = new Uint16Array(MAX_SPRINGS);
+const spAge = new Uint16Array(MAX_SPRINGS), spTtl = new Uint16Array(MAX_SPRINGS);
 let spCount = 0;
-const spDeg = new Uint8Array(N);
-const spNb0 = new Int32Array(N);
-const spNb1 = new Int32Array(N);
-const spCand = new Int32Array(N);
-const spCandD2 = new Float32Array(N);
-const spFx = new Float32Array(N);
-const spFy = new Float32Array(N);
+const spDeg = new Uint8Array(MAX_N);
+const spNb0 = new Int32Array(MAX_N), spNb1 = new Int32Array(MAX_N);
+const spCand = new Int32Array(MAX_N);
+const spCandD2 = new Float32Array(MAX_N);
+const spFx = new Float32Array(MAX_N), spFy = new Float32Array(MAX_N);
 
 // Channel 2-4 state
 let alignG = 0;
@@ -399,6 +510,7 @@ let quorumG = 0, qOn = 2.25, qOff = 1.25;
 
 const KIND_R = [1.0, 0.86, 1.14, 0.90, 1.06, 0.82];
 let speedRef = 0.004 * SCALE;
+let lastMaxS2 = 1e-6;
 
 const cloneMatrix = (m) => m.map((row) => Float32Array.from(row));
 const zeroM = () => Array.from({ length: K }, () => new Float32Array(K));
@@ -412,10 +524,8 @@ let convLambda = 0;
 let springG = 0;
 
 // Autonomous choreographer state
-const VREF = 0.85 * SCALE * DT / (1 - 0.84);
 const OG = 40, KG = 20;
-const occ = new Float32Array(OG * OG);
-const occOld = new Float32Array(OG * OG);
+const occ = new Float32Array(OG * OG), occOld = new Float32Array(OG * OG);
 const occK = new Float32Array(K * KG * KG);
 const T = { v: 0.3, D: 2, nov: 0.3, Dk: new Float32Array(K), regime: "alive", stuck: 0, bored: 0, Dref: 2 };
 const C = {
@@ -426,6 +536,87 @@ const pulse = { x: 0, y: 0, a: 0, r: 0.12 };
 let frame = 0, simT = 0;
 const recentWorlds = [];
 
+function updateScaleFromN() {
+  const prevScale = SCALE;
+  SCALE = 0.35 * Math.sqrt(10000 / Nact);
+  VREF = 0.85 * SCALE * DT / (1 - 0.84);
+  const ratio = SCALE / prevScale;
+  for (let i = 0; i < Nact; i++) { vx[i] *= ratio; vy[i] *= ratio; }
+  speedRef *= ratio;
+}
+
+function setActiveN(nextLevel) {
+  nextLevel = clamp(nextLevel, 0, N_LEVELS.length - 1);
+  if (nextLevel === nLevel) return;
+  const targetN = N_LEVELS[nextLevel];
+  if (targetN < Nact) {
+    // Randomly remove particles so we don't carve out the sorted bottom-right corner
+    for (let cur = Nact; cur > targetN; cur--) {
+      const r = (Math.random() * cur) | 0;
+      const last = cur - 1;
+      px[r] = px[last]; py[r] = py[last];
+      vx[r] = vx[last]; vy[r] = vy[last];
+      kind[r] = kind[last]; th[r] = th[last];
+      aiA[r] = aiA[last]; qs[r] = qs[last]; qGlow[r] = qGlow[last];
+    }
+  } else {
+    // Clone random existing particles with small jitter
+    for (let cur = Nact; cur < targetN; cur++) {
+      const src = (Math.random() * Nact) | 0;
+      let nx = px[src] + (Math.random() - 0.5) * 0.3 * R_MAX;
+      let ny = py[src] + (Math.random() - 0.5) * 0.3 * R_MAX;
+      if (nx < 0) nx += 1; else if (nx >= 1) nx -= 1;
+      if (ny < 0) ny += 1; else if (ny >= 1) ny -= 1;
+      px[cur] = nx; py[cur] = ny;
+      vx[cur] = vx[src]; vy[cur] = vy[src];
+      kind[cur] = kind[src]; th[cur] = th[src];
+      aiA[cur] = aiA[src]; qs[cur] = qs[src]; qGlow[cur] = 0;
+    }
+  }
+  nLevel = nextLevel;
+  Nact = targetN;
+  spCount = 0;
+  spDeg.fill(0);
+  updateScaleFromN();
+}
+
+// Adaptive frame-time governor (guarantees 60 FPS on weak laptops & phones)
+let physEMA = 5.0, frameEMA = 16.7;
+let overSec = 0, underSec = 0, gpuOverSec = 0;
+function govern(physMs, dtMs) {
+  physEMA += (physMs - physEMA) * 0.08;
+  frameEMA += (dtMs - frameEMA) * 0.08;
+  const sec = dtMs * 0.001;
+  if (physEMA > 8.5 || (frameEMA > 21.5 && physEMA > 5.5)) {
+    overSec += sec; underSec = 0;
+    if (overSec > 1.5 && nLevel < N_LEVELS.length - 1) {
+      setActiveN(nLevel + 1);
+      overSec = 0;
+    }
+  } else if (physEMA < 4.8 && frameEMA < 18.0) {
+    underSec += sec; overSec = 0;
+    if (underSec > 8.0 && nLevel > 0 && holdRemaining > 0) {
+      setActiveN(nLevel - 1);
+      underSec = 0;
+    }
+  } else {
+    overSec = Math.max(0, overSec - sec * 0.5);
+    underSec = 0;
+  }
+
+  // Separate GPU fill-rate governor if frame is slow while physics is fast
+  if (glReady && frameEMA > 22.0 && physEMA < 6.0) {
+    gpuOverSec += sec;
+    if (gpuOverSec > 2.0 && trailScale > 0.5) {
+      trailScale = trailScale > 0.8 ? 0.75 : 0.5;
+      createTrailFbo();
+      gpuOverSec = 0;
+    }
+  } else {
+    gpuOverSec = Math.max(0, gpuOverSec - sec * 0.5);
+  }
+}
+
 function dispersion(a, o, n) {
   let s = 0, s2 = 0;
   for (let c = o; c < o + n; c++) { s += a[c]; s2 += a[c] * a[c]; }
@@ -435,14 +626,15 @@ function dispersion(a, o, n) {
 const cellIdx = (x, y, g) => Math.min(g - 1, (y * g) | 0) * g + Math.min(g - 1, (x * g) | 0);
 
 function sense() {
-  let v2 = 0, qSum = 0;
+  let v2 = 0, qSum = 0, samples = 0;
   occ.fill(0);
-  for (let i = 0; i < N; i += 2) { // sample every 2nd particle (5000 samples, negligible cost)
+  for (let i = 0; i < Nact; i += 2) {
     v2 += vx[i] * vx[i] + vy[i] * vy[i];
     occ[cellIdx(px[i], py[i], OG)]++;
     qSum += qs[i];
+    samples++;
   }
-  T.v += (Math.sqrt(v2 / (N * 0.5)) / VREF - T.v) * 0.05;
+  T.v += (Math.sqrt(v2 / Math.max(1, samples)) / VREF - T.v) * 0.05;
   T.D += (dispersion(occ, 0, OG * OG) - T.D) * 0.05;
   if (++frame % 60 === 0) {
     let ab = 0, aa = 0, bb = 0;
@@ -454,11 +646,11 @@ function sense() {
     T.nov += (1 - ab / Math.sqrt(aa * bb + 1e-9) - T.nov) * 0.3;
     occOld.set(occ);
     occK.fill(0);
-    for (let i = 0; i < N; i += 2) occK[kind[i] * KG * KG + cellIdx(px[i], py[i], KG)]++;
+    for (let i = 0; i < Nact; i += 2) occK[kind[i] * KG * KG + cellIdx(px[i], py[i], KG)]++;
     for (let k = 0; k < K; k++) T.Dk[k] = dispersion(occK, k * KG * KG, KG * KG);
 
     if (quorumG > 0.05) {
-      const fQ = qSum / (N * 0.5);
+      const fQ = qSum / Math.max(1, samples);
       if (fQ > 0.65) qOn = Math.min(3.4, qOn + 0.08);
       else if (fQ < 0.08) qOn = Math.max(1.5, qOn - 0.06);
       qOff = qOn * 0.56;
@@ -541,7 +733,9 @@ function compose() {
     for (let j = 0; j < K; j++) {
       const S = 0.5 * (base[i][j] + base[j][i]);
       const A = 0.5 * (base[i][j] - base[j][i]) + C.tw[i][j];
-      matrix[i][j] = clamp(C.sig * S + C.glue + C.chi * A + (i === j ? C.diag[i] : 0), -1.2, 1.2);
+      const v = clamp(C.sig * S + C.glue + C.chi * A + (i === j ? C.diag[i] : 0), -1.2, 1.2);
+      matrix[i][j] = v;
+      MF[i * 6 + j] = v;
     }
   }
 }
@@ -606,7 +800,6 @@ let driftT = 0;
 let driftDuration = 22000;
 let holdRemaining = 5500;
 let paused = false;
-let lastFrameT = performance.now();
 let lastProgress = -1;
 
 function setStatus(text) {
@@ -641,13 +834,12 @@ function respawn() {
   aiA.fill(0);
   qs.fill(0);
   qGlow.fill(0);
-  for (let i = 0; i < N; i++) {
+  for (let i = 0; i < MAX_N; i++) {
     px[i] = Math.random();
     py[i] = Math.random();
     vx[i] = 0;
     vy[i] = 0;
     kind[i] = i % K;
-    nextKind[i] = kind[i];
     th[i] = Math.random() * Math.PI * 2 - Math.PI;
   }
   clearScreen();
@@ -692,9 +884,7 @@ function nudgeMutation() {
   toast("Mutated");
 }
 
-function stepDrift(now) {
-  const dtMs = Math.min(100, Math.max(0, now - lastFrameT));
-  lastFrameT = now;
+function stepDrift(dtMs) {
   if (holdRemaining > 0) {
     holdRemaining -= dtMs;
     C.storm *= 0.98;
@@ -817,6 +1007,7 @@ async function shareMoment() {
 }
 
 function snapshot() {
+  draw();
   const a = document.createElement("a");
   a.href = canvas.toDataURL("image/png");
   a.download = "edge-of-chaos.png";
@@ -853,33 +1044,35 @@ window.addEventListener("pointermove", (e) => {
 window.addEventListener("pointerup", () => { pointer.active = false; });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
+// ------------------------------------------------------------------
+// P1: Dynamic-grid counting sort, LUT builder & specialized half-pair kernels
+// ------------------------------------------------------------------
 function sortParticles() {
-  cellCount.fill(0);
-  for (let i = 0; i < N; i++) {
-    let gx = (px[i] * GRID) | 0, gy = (py[i] * GRID) | 0;
-    if (gx >= GRID) gx = GRID - 1;
-    if (gy >= GRID) gy = GRID - 1;
-    cellCount[gy * GRID + gx]++;
+  G = Math.max(3, Math.min(MAXG, Math.floor(1 / R_MAX)));
+  const cells = G * G;
+  oCount.fill(0, 0, cells);
+  for (let i = 0; i < Nact; i++) {
+    let gx = (px[i] * G) | 0, gy = (py[i] * G) | 0;
+    if (gx >= G) gx = G - 1;
+    if (gy >= G) gy = G - 1;
+    oCount[gy * G + gx]++;
   }
   let sum = 0;
-  for (let c = 0; c < CELLS; c++) {
-    cellStart[c] = sum;
-    cellCursor[c] = sum;
-    sum += cellCount[c];
+  for (let c = 0; c < cells; c++) {
+    oStart[c] = sum;
+    oCur[c] = sum;
+    sum += oCount[c];
   }
-  for (let i = 0; i < N; i++) {
-    let gx = (px[i] * GRID) | 0, gy = (py[i] * GRID) | 0;
-    if (gx >= GRID) gx = GRID - 1;
-    if (gy >= GRID) gy = GRID - 1;
-    const dst = cellCursor[gy * GRID + gx]++;
+  for (let i = 0; i < Nact; i++) {
+    let gx = (px[i] * G) | 0, gy = (py[i] * G) | 0;
+    if (gx >= G) gx = G - 1;
+    if (gy >= G) gy = G - 1;
+    const dst = oCur[gy * G + gx]++;
     oldToNew[i] = dst;
     px2[dst] = px[i]; py2[dst] = py[i];
     vx2[dst] = vx[i]; vy2[dst] = vy[i];
-    kind2[dst] = kind[i];
-    th2[dst] = th[i];
-    aiA2[dst] = aiA[i];
-    qs2[dst] = qs[i];
-    qGlow2[dst] = qGlow[i];
+    kind2[dst] = kind[i]; th2[dst] = th[i];
+    aiA2[dst] = aiA[i]; qs2[dst] = qs[i]; qGlow2[dst] = qGlow[i];
   }
   let t;
   t = px; px = px2; px2 = t;
@@ -898,17 +1091,30 @@ function sortParticles() {
   }
 }
 
+function buildLUT() {
+  const b = BETA, inv1b = 1 / (1 - b);
+  for (let k = 0; k < LUT_N; k++) {
+    const q = Math.sqrt((k + 0.5) / LUT_N);
+    REP[k] = q < b ? (q / b - 1) / q : 0;
+    const h = q < b ? 0 : 1 - Math.abs(2 * q - 1 - b) * inv1b;
+    HT[k] = h;
+    ATT[k] = h / q;
+    PHW[k] = 1 - q;
+  }
+  REP[LUT_N] = 0; ATT[LUT_N] = 0; HT[LUT_N] = 0; PHW[LUT_N] = 0;
+}
+
 function stepSprings() {
-  spFx.fill(0);
-  spFy.fill(0);
-  spDeg.fill(0);
-  spNb0.fill(-1);
-  spNb1.fill(-1);
+  spFx.fill(0, 0, Nact);
+  spFy.fill(0, 0, Nact);
+  spDeg.fill(0, 0, Nact);
+  spNb0.fill(-1, 0, Nact);
+  spNb1.fill(-1, 0, Nact);
   let w = 0;
   const invScale = 1 / SCALE;
   for (let e = 0; e < spCount; e++) {
     const a = spA[e], b = spB[e], L = spL[e], age = spAge[e], ttl = spTtl[e];
-    if (age >= ttl || springG < 0.01) continue;
+    if (age >= ttl || springG < 0.01 || a >= Nact || b >= Nact) continue;
     let rx = px[b] - px[a], ry = py[b] - py[a];
     if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
     if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
@@ -932,6 +1138,93 @@ function stepSprings() {
   spCount = w;
 }
 
+const KCACHE = new Map();
+function makeKernel(m) {
+  const P = m & 1, A = m & 2, Q = m & 4, V = m & 8, S = m & 16;
+  const src = `
+  const {XY,kind,vx,vy,cth,sth,aiA2,CHIP,QG,FX,FY,CN,CC,RL,SW,SVX,SVY,PSa,PWa,oStart,oCount,
+         REP,ATT,PHW,HT,MF,SEL,TGT,spCand,spCandD2,spDeg,spNb0,spNb1,lineData} = ctx;
+  const gG=ctx.G, lutS=ctx.lutS, LN=ctx.LN, convR2=ctx.convR2, alR2=ctx.alR2, invAlR2=1/alR2;
+  const lineLo=ctx.lineLo, lineHi=ctx.lineHi, ca=ctx.ca, sa=ctx.sa, PJ=ctx.PJ, spMinD2=ctx.spMinD2, spMaxD2=ctx.spMaxD2;
+  const CAP=ctx.CAP, frame=ctx.frame, MAXL=ctx.MAXL;
+  let lineCount=0;
+  for (let gy=0; gy<gG; gy++) for (let gx=0; gx<gG; gx++) {
+    const c0=gy*gG+gx, a0=oStart[c0], a1=a0+oCount[c0];
+    for (let i=a0;i<a1;i++) {
+      const xi=XY[2*i], yi=XY[2*i+1], ki=kind[i], ki6=ki*6, tki=TGT[ki];
+      const chiI=CHIP[i], qgI=QG[i], vxi=vx[i], vyi=vy[i];
+      ${Q ? "const aI=aiA2[i];" : ""}
+      ${P ? "const ci=cth[i], si=sth[i];" : ""}
+      let fxi=0,fyi=0,cnI=0,ccI=0,rlI=0,swI=0,svxI=0,svyI=0,psI=0,pwI=0;
+      for (let n=0;n<5;n++) {
+        let nx=gx+(n===1||n===4?1:n===2?-1:0), ny=gy+(n>=2?1:0), sx=0, sy=0;
+        if (nx<0){nx+=gG;sx=-1;} else if (nx>=gG){nx-=gG;sx=1;}
+        if (ny>=gG){ny-=gG;sy=1;}
+        const c=ny*gG+nx, cnt=oCount[c];
+        if (!cnt) continue;
+        const js=oStart[c], je=js+cnt;
+        const st=cnt>CAP?((cnt/CAP)|0):1;
+        const off=st>1?((frame+i)%st):0;
+        const xs=xi-sx, ys=yi-sy;
+        for (let j=(n===0?i+1:js)+off; j<je; j+=st) {
+          const rx=XY[2*j]-xs, ry=XY[2*j+1]-ys;
+          const d2=rx*rx+ry*ry;
+          let k=(d2*lutS)|0; k = k < LN ? k : LN;
+          const kj=kind[j];
+          const rep=REP[k], att=ATT[k];
+          let aij=MF[ki6+kj], aji=MF[kj*6+ki];
+          ${Q ? "if (kj===ki){aij*=qgI;aji*=QG[j];}" : ""}
+          ${P ? `{const cj=cth[j], sj=sth[j];
+            const cosD=cj*ci+sj*si, sinD=sj*ci-cj*si;
+            const pw=PHW[k]*st, pf=1+PJ*cosD;
+            aij*=pf; aji*=pf;
+            psI+=pw*(sinD*ca-cosD*sa); pwI+=pw;
+            PSa[j]+=pw*(-sinD*ca-cosD*sa); PWa[j]+=pw;}` : ""}
+          const gi=(rep+aij*att)*st, gj=(rep+aji*att)*st;
+          const ti=chiI*att*st, tj=CHIP[j]*att*st;
+          fxi+=rx*gi-ry*ti; fyi+=ry*gi+rx*ti;
+          FX[j]+=ry*tj-rx*gj; FY[j]-=ry*gj+rx*tj;
+          ${(Q || V) ? `if (d2<convR2) {
+            cnI+=st; CN[j]+=st;
+            ${Q ? "rlI+=aiA2[j]*st; RL[j]+=aI*st;" : ""}
+            ${V ? "if (kj===tki) ccI+=st; if (ki===TGT[kj]) CC[j]+=st;" : ""}
+          }` : ""}
+          ${A ? `if (d2<alR2) {
+            const wb=(1-d2*invAlR2)*st;
+            const wi=SEL[ki6+kj]*wb, wj=SEL[kj*6+ki]*wb;
+            swI+=wi; svxI+=wi*vx[j]; svyI+=wi*vy[j];
+            SW[j]+=wj; SVX[j]+=wj*vxi; SVY[j]+=wj*vyi;
+          }` : ""}
+          ${S ? `if (d2>=spMinD2 && d2<=spMaxD2 && spDeg[i]<2 && spDeg[j]<2 &&
+              MF[ki6+kj]>0.20 && MF[kj*6+ki]>0.20 && spNb0[i]!==j && spNb1[i]!==j) {
+            if (d2<spCandD2[i]){spCandD2[i]=d2;spCand[i]=j;}
+            if (d2<spCandD2[j]){spCandD2[j]=d2;spCand[j]=i;}
+          }` : `if (((i+j)&15)===0 && lineCount<MAXL && d2>lineLo && d2<lineHi && aij*HT[k]>0.35) {
+            const o=lineCount*4;
+            lineData[o]=xi; lineData[o+1]=yi; lineData[o+2]=xi+rx; lineData[o+3]=yi+ry;
+            lineCount++;
+          }`}
+        }
+      }
+      FX[i]+=fxi; FY[i]+=fyi;
+      ${(Q || V) ? "CN[i]+=cnI;" : ""}
+      ${V ? "CC[i]+=ccI;" : ""}
+      ${Q ? "RL[i]+=rlI;" : ""}
+      ${A ? "SW[i]+=swI; SVX[i]+=svxI; SVY[i]+=svyI;" : ""}
+      ${P ? "PSa[i]+=psI; PWa[i]+=pwI;" : ""}
+    }
+  }
+  return lineCount;`;
+  return new Function("ctx", src);
+}
+
+const kctx = {};
+function runKernel(mask) {
+  let fn = KCACHE.get(mask);
+  if (!fn) { fn = makeKernel(mask); KCACHE.set(mask, fn); }
+  return fn(kctx);
+}
+
 function step() {
   sortParticles();
 
@@ -942,250 +1235,170 @@ function step() {
   const doConv = convLambda > 1e-4;
 
   if (spCount > 0 || doSprings) stepSprings();
-  if (doSprings) { spCand.fill(-1); spCandD2.fill(1); }
-  if (doPhase) {
-    for (let i = 0; i < N; i++) { cth[i] = Math.cos(th[i]); sth[i] = Math.sin(th[i]); }
-  }
-  if (doQuorum) aiA2.set(aiA);
-
+  if (doSprings) { spCand.fill(-1, 0, Nact); spCandD2.fill(1, 0, Nact); }
+  if (doPhase) for (let i = 0; i < Nact; i++) { cth[i] = Math.cos(th[i]); sth[i] = Math.sin(th[i]); }
+  if (doQuorum) aiA2.set(aiA.subarray(0, Nact));
   lineCount = 0;
+  buildLUT();
 
-  const rMax2 = R_MAX * R_MAX;
-  const convR2 = 0.25 * rMax2;
-  const alignR2 = 0.64 * rMax2;
-  const invAlignR2 = 1 / alignR2;
-  const invRMax = 1 / R_MAX;
-  const invBeta = 1 / BETA;
-  const invOneMinusBeta = 1 / (1 - BETA);
+  const qBoost = 0.12 * quorumG, qGateV = 1 - 1.55 * quorumG;
+  for (let i = 0; i < Nact; i++) {
+    XY[2 * i] = px[i];
+    XY[2 * i + 1] = py[i];
+    const Q = doQuorum && qs[i];
+    CHIP[i] = chiVec[kind[i]] + (Q ? qBoost : 0);
+    QG[i] = Q ? qGateV : 1;
+  }
+
+  FX.fill(0, 0, Nact); FY.fill(0, 0, Nact);
+  if (doQuorum || doConv) CN.fill(0, 0, Nact);
+  if (doAlign) { SW.fill(0, 0, Nact); SVX.fill(0, 0, Nact); SVY.fill(0, 0, Nact); }
+  if (doConv) CC.fill(0, 0, Nact);
+  if (doQuorum) RL.fill(0, 0, Nact);
+  if (doPhase) { PSa.fill(0, 0, Nact); PWa.fill(0, 0, Nact); }
+
+  const R2 = R_MAX * R_MAX, invR = 1 / R_MAX, lutS = LUT_N / R2;
+  const convR2 = 0.25 * R2, alR2 = 0.64 * R2;
+  const lineLo = 0.1764 * R2, lineHi = 0.7396 * R2;
+  const ca = doPhase ? Math.cos(PA) : 1, sa = doPhase ? Math.sin(PA) : 0;
+  const L0 = 0.050 * SCALE, spMinD2 = (0.85 * L0) * (0.85 * L0), spMaxD2 = (1.15 * L0) * (1.15 * L0);
+
+  kctx.XY = XY; kctx.kind = kind; kctx.vx = vx; kctx.vy = vy;
+  kctx.cth = cth; kctx.sth = sth; kctx.aiA2 = aiA2;
+  kctx.CHIP = CHIP; kctx.QG = QG; kctx.FX = FX; kctx.FY = FY;
+  kctx.CN = CN; kctx.CC = CC; kctx.RL = RL;
+  kctx.SW = SW; kctx.SVX = SVX; kctx.SVY = SVY; kctx.PSa = PSa; kctx.PWa = PWa;
+  kctx.oStart = oStart; kctx.oCount = oCount;
+  kctx.REP = REP; kctx.ATT = ATT; kctx.PHW = PHW; kctx.HT = HT;
+  kctx.MF = MF; kctx.SEL = SEL; kctx.TGT = TGT;
+  kctx.spCand = spCand; kctx.spCandD2 = spCandD2; kctx.spDeg = spDeg; kctx.spNb0 = spNb0; kctx.spNb1 = spNb1;
+  kctx.lineData = lineData;
+  kctx.G = G; kctx.lutS = lutS; kctx.LN = LUT_N; kctx.convR2 = convR2; kctx.alR2 = alR2;
+  kctx.lineLo = lineLo; kctx.lineHi = lineHi; kctx.ca = ca; kctx.sa = sa; kctx.PJ = PJ;
+  kctx.spMinD2 = spMinD2; kctx.spMaxD2 = spMaxD2; kctx.CAP = MAX_PER_CELL; kctx.frame = frame; kctx.MAXL = MAX_LINES;
+
+  const mask = (doPhase ? 1 : 0) | (doAlign ? 2 : 0) | (doQuorum ? 4 : 0) | (doConv ? 8 : 0) | (doSprings ? 16 : 0);
+  lineCount = runKernel(mask);
+
   const fdt = FORCE_SCALE * DT;
-  const hasPulse = Math.abs(pulse.a) > 0.05;
-  const pulseR2 = pulse.r * pulse.r;
-  const ca = doPhase ? Math.cos(PA) : 1;
-  const sa = doPhase ? Math.sin(PA) : 0;
+  const hasPulse = Math.abs(pulse.a) > 0.05, pulseR2 = pulse.r * pulse.r;
   const phaseNoise = 0.14 * C.storm;
-  const invRho0 = 1 / (N * Math.PI * convR2);
-  const L0 = 0.050 * SCALE;
-  const spMinD2 = (0.85 * L0) * (0.85 * L0);
-  const spMaxD2 = (1.15 * L0) * (1.15 * L0);
+  const invRho0 = 1 / (Nact * Math.PI * convR2);
+  const on = qOn - 0.55 * C.storm;
+  let maxS2 = 1e-10;
 
-  for (let gy = 0; gy < GRID; gy++) {
-    for (let gx = 0; gx < GRID; gx++) {
-      const c0 = gy * GRID + gx;
-      const iStart = cellStart[c0];
-      const iEnd = iStart + cellCount[c0];
-      if (iStart === iEnd) continue;
+  for (let i = 0; i < Nact; i++) {
+    const xi = px[i], yi = py[i], ki = kind[i];
+    let fx = spFx[i] + FX[i] * invR, fy = spFy[i] + FY[i] * invR;
 
-      for (let i = iStart; i < iEnd; i++) {
-        const xi = px[i], yi = py[i];
-        const ki = kind[i];
-        const targetK = (ki + 1) % K;
-        const rowM = matrix[ki];
-        const Qi = doQuorum ? qs[i] : 0;
-        const chiI = chiVec[ki] + (Qi ? 0.12 * quorumG : 0);
-        const qGate = Qi ? (1 - 1.55 * quorumG) : 1;
-        const ci = doPhase ? cth[i] : 1;
-        const si = doPhase ? sth[i] : 0;
-
-        let fx = spFx[i], fy = spFy[i];
-        let closeN = 0, closeC = 0, relay = 0;
-        let sumW = 0, sumVx = 0, sumVy = 0;
-        let pS = 0, pW = 0;
-
-        for (let dy = -1; dy <= 1; dy++) {
-          let ny = gy + dy;
-          if (ny < 0) ny += GRID; else if (ny >= GRID) ny -= GRID;
-          const row = ny * GRID;
-          for (let dx = -1; dx <= 1; dx++) {
-            let nx = gx + dx;
-            if (nx < 0) nx += GRID; else if (nx >= GRID) nx -= GRID;
-            const c = row + nx;
-            const cnt = cellCount[c];
-            if (!cnt) continue;
-            const jStart = cellStart[c];
-            const stride = cnt > MAX_PER_CELL ? ((cnt / MAX_PER_CELL) | 0) : 1;
-            const off = stride > 1 ? ((frame + i) % stride) : 0;
-            const jEnd = jStart + cnt;
-
-            for (let j = jStart + off; j < jEnd; j += stride) {
-              if (j === i) continue;
-              let rx = px[j] - xi;
-              let ry = py[j] - yi;
-              if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
-              if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
-              const d2 = rx * rx + ry * ry;
-              if (d2 > 1e-10 && d2 < rMax2) {
-                const kj = kind[j];
-                if (d2 < convR2) {
-                  closeN += stride;
-                  if (doQuorum) relay += aiA2[j] * stride;
-                  if (doConv && kj === targetK) closeC += stride;
-                }
-                if (doAlign && d2 < alignR2) {
-                  const sel = kj === ki ? 1.0 : kj === targetK ? 0.35 : 0;
-                  if (sel > 0) {
-                    const w = sel * (1 - d2 * invAlignR2) * stride;
-                    sumW += w;
-                    sumVx += w * vx[j];
-                    sumVy += w * vy[j];
-                  }
-                }
-
-                const dist = Math.sqrt(d2);
-                const invDist = 1 / dist;
-                const q = dist * invRMax;
-
-                let cosD = 1;
-                if (doPhase) {
-                  cosD = cth[j] * ci + sth[j] * si;
-                  const sinD = sth[j] * ci - cth[j] * si;
-                  const pw = (1 - q) * stride;
-                  pS += pw * (sinD * ca - cosD * sa);
-                  pW += pw;
-                }
-
-                if (q < BETA) {
-                  const f = (q * invBeta - 1) * invDist * stride;
-                  fx += rx * f;
-                  fy += ry * f;
-                } else {
-                  const h = 1 - Math.abs(2 * q - 1 - BETA) * invOneMinusBeta;
-                  let aij = rowM[kj];
-                  if (doQuorum && kj === ki) aij *= qGate;
-                  if (doPhase) aij *= (1 + PJ * cosD);
-                  const fr = aij * h * invDist * stride;
-                  fx += rx * fr;
-                  fy += ry * fr;
-                  if (chiI !== 0) {
-                    const ft = chiI * h * invDist * stride;
-                    fx -= ry * ft;
-                    fy += rx * ft;
-                  }
-                  if (doSprings && i < j && d2 >= spMinD2 && d2 <= spMaxD2 && spDeg[i] < 2 && spDeg[j] < 2) {
-                    if (rowM[kj] > 0.20 && matrix[kj][ki] > 0.20 && spNb0[i] !== j && spNb1[i] !== j) {
-                      if (d2 < spCandD2[i]) { spCandD2[i] = d2; spCand[i] = j; }
-                      if (d2 < spCandD2[j]) { spCandD2[j] = d2; spCand[j] = i; }
-                    }
-                  }
-                  if (!doSprings && i < j && lineCount < MAX_LINES && aij * h > 0.35 && q > 0.42 && q < 0.86 && ((i + j) & 15) === 0) {
-                    const o = lineCount * 4;
-                    lineData[o]     = xi;
-                    lineData[o + 1] = yi;
-                    lineData[o + 2] = xi + rx;
-                    lineData[o + 3] = yi + ry;
-                    lineCount++;
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        if (pointer.active) {
-          let rx = pointer.x - xi, ry = pointer.y - yi;
-          if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
-          if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
-          const d2 = rx * rx + ry * ry;
-          if (d2 > 1e-6 && d2 < 0.0225) {
-            const dist = Math.sqrt(d2);
-            const s = (pointer.repel ? -14 : 10) * (1 - dist / 0.15);
-            fx += (rx / dist) * s;
-            fy += (ry / dist) * s;
-          }
-        }
-
-        if (hasPulse) {
-          let rx = pulse.x - xi, ry = pulse.y - yi;
-          if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
-          if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
-          const d2 = rx * rx + ry * ry;
-          if (d2 > 1e-6 && d2 < pulseR2) {
-            const dist = Math.sqrt(d2);
-            const s = pulse.a * (1 - dist / pulse.r);
-            fx += (rx / dist) * s;
-            fy += (ry / dist) * s;
-          }
-        }
-
-        let nvx = vx[i] * FRICTION + fx * fdt;
-        let nvy = vy[i] * FRICTION + fy * fdt;
-        if (doAlign && sumW > 0) {
-          const kAl = alignG / (sumW + 2);
-          nvx += kAl * (sumVx - sumW * vx[i]);
-          nvy += kAl * (sumVy - sumW * vy[i]);
-        }
-        vx2[i] = nvx;
-        vy2[i] = nvy;
-
-        if (doPhase) {
-          let t = th[i] + omK[ki] + (PK * 0.45) * pS / (pW + 1) + phaseNoise * (Math.random() - 0.5);
-          if (t > Math.PI) t -= 6.2831853; else if (t < -Math.PI) t += 6.2831853;
-          th[i] = t;
-        }
-        if (doQuorum) {
-          const local = closeN * invRho0;
-          const mean = closeN ? relay / closeN : local;
-          const a = aiA[i] + (local - aiA[i]) * 0.06 + 0.03 * (mean - aiA[i]);
-          aiA[i] = a;
-          const on = qOn - 0.55 * C.storm;
-          if (!Qi && a > on) { qs[i] = 1; qGlow[i] = 0.55; }
-          else if (Qi && a < qOff) { qs[i] = 0; qGlow[i] = 0.22; }
-        } else if (qs[i]) {
-          qs[i] = 0;
-        }
-        qGlow[i] *= 0.88;
-
-        if (doConv) {
-          nextKind[i] = (closeC > 0 && Math.random() < convLambda * closeC / (closeN + 4)) ? targetK : ki;
-        }
+    if (pointer.active) {
+      let rx = pointer.x - xi, ry = pointer.y - yi;
+      if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+      if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+      const d2 = rx * rx + ry * ry;
+      if (d2 > 1e-6 && d2 < 0.0225) {
+        const dist = Math.sqrt(d2), s = (pointer.repel ? -14 : 10) * (1 - dist / 0.15);
+        fx += (rx / dist) * s; fy += (ry / dist) * s;
       }
     }
+    if (hasPulse) {
+      let rx = pulse.x - xi, ry = pulse.y - yi;
+      if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
+      if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
+      const d2 = rx * rx + ry * ry;
+      if (d2 > 1e-6 && d2 < pulseR2) {
+        const dist = Math.sqrt(d2), s = pulse.a * (1 - dist / pulse.r);
+        fx += (rx / dist) * s; fy += (ry / dist) * s;
+      }
+    }
+
+    let nvx = vx[i] * FRICTION + fx * fdt;
+    let nvy = vy[i] * FRICTION + fy * fdt;
+    if (doAlign && SW[i] > 0) {
+      const kAl = alignG / (SW[i] + 2);
+      nvx += kAl * (SVX[i] - SW[i] * vx[i]);
+      nvy += kAl * (SVY[i] - SW[i] * vy[i]);
+    }
+    if (doPhase) {
+      let t = th[i] + omK[ki] + (PK * 0.45) * PSa[i] / (PWa[i] + 1) + phaseNoise * (Math.random() - 0.5);
+      if (t > Math.PI) t -= 6.2831853; else if (t < -Math.PI) t += 6.2831853;
+      th[i] = t;
+    }
+    if (doQuorum) {
+      const Qi = qs[i], closeN = CN[i];
+      const local = closeN * invRho0;
+      const mean = closeN ? RL[i] / closeN : local;
+      const a = aiA[i] + (local - aiA[i]) * 0.06 + 0.03 * (mean - aiA[i]);
+      aiA[i] = a;
+      if (!Qi && a > on) { qs[i] = 1; qGlow[i] = 0.55; }
+      else if (Qi && a < qOff) { qs[i] = 0; qGlow[i] = 0.22; }
+    } else if (qs[i]) {
+      qs[i] = 0;
+    }
+    qGlow[i] *= 0.88;
+
+    let nk = ki;
+    if (doConv) nk = (CC[i] > 0 && Math.random() < convLambda * CC[i] / (CN[i] + 4)) ? TGT[ki] : ki;
+
+    let x = xi + nvx * DT, y = yi + nvy * DT;
+    if (x !== x || y !== y) { x = Math.random(); y = Math.random(); nvx = 0; nvy = 0; }
+    if (x < 0) x += 1; else if (x >= 1) x -= 1;
+    if (y < 0) y += 1; else if (y >= 1) y -= 1;
+    px[i] = x; py[i] = y;
+    vx[i] = nvx; vy[i] = nvy;
+    if (doConv) kind[i] = nk;
+    const s2 = nvx * nvx + nvy * nvy;
+    if (s2 > maxS2) maxS2 = s2;
   }
+  lastMaxS2 = maxS2;
 
   if (doSprings && spCount < MAX_SPRINGS) {
     const pForm = 0.025 * springG;
-    for (let i = 0; i < N && spCount < MAX_SPRINGS; i++) {
+    for (let i = 0; i < Nact && spCount < MAX_SPRINGS; i++) {
       const j = spCand[i];
       if (j > i && spCand[j] === i && spDeg[i] < 2 && spDeg[j] < 2 && Math.random() < pForm) {
-        spA[spCount] = i;
-        spB[spCount] = j;
-        spL[spCount] = L0;
-        spAge[spCount] = 0;
+        spA[spCount] = i; spB[spCount] = j; spL[spCount] = L0; spAge[spCount] = 0;
         spTtl[spCount] = 90 + ((Math.random() * 151) | 0);
-        spCount++;
-        spDeg[i]++;
-        spDeg[j]++;
+        spCount++; spDeg[i]++; spDeg[j]++;
       }
     }
-  }
-
-  for (let i = 0; i < N; i++) {
-    vx[i] = vx2[i];
-    vy[i] = vy2[i];
-    let x = px[i] + vx[i] * DT;
-    let y = py[i] + vy[i] * DT;
-    if (x < 0) x += 1; else if (x >= 1) x -= 1;
-    if (y < 0) y += 1; else if (y >= 1) y -= 1;
-    px[i] = x;
-    py[i] = y;
-    if (doConv) kind[i] = nextKind[i];
   }
   sense();
 }
 
-function draw() {
-  if (!gl) return;
-
-  // 1. Fade previous frame on GPU for silky trails
+function draw2DFallback() {
+  if (!ctx2d) return;
   const effectiveTrail = clamp(trailAlpha + 0.06 * C.storm, 0.06, 0.24);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  ctx2d.fillStyle = `rgba(${bgRGB[0]},${bgRGB[1]},${bgRGB[2]},${effectiveTrail})`;
+  ctx2d.fillRect(0, 0, W, H);
+  const sz = Math.max(1.2, Math.min(W, H) * 0.0018 * (SCALE / 0.35));
+  for (let k = 0; k < K; k++) {
+    ctx2d.fillStyle = `rgb(${colRGB[k][0]},${colRGB[k][1]},${colRGB[k][2]})`;
+    for (let i = 0; i < Nact; i++) {
+      if (kind[i] === k) ctx2d.fillRect(px[i] * W, py[i] * H, sz, sz);
+    }
+  }
+}
+
+function draw() {
+  if (!glReady || glLost) { draw2DFallback(); return; }
+
+  // 1. Render into persistent trail FBO (relative to black)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, trailFbo);
+  gl.viewport(0, 0, fboW, fboH);
+
+  // Fade previous trail cleanly via multiplicative blend
+  const effectiveTrail = clamp(trailAlpha + 0.06 * C.storm, 0.06, 0.24);
+  gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
   gl.useProgram(progFade);
   gl.bindBuffer(gl.ARRAY_BUFFER, bufQuad);
   gl.enableVertexAttribArray(locFadePos);
   gl.vertexAttribPointer(locFadePos, 2, gl.FLOAT, false, 0, 0);
-  gl.uniform4f(locFadeCol, bgRGB[0] / 255, bgRGB[1] / 255, bgRGB[2] / 255, effectiveTrail);
+  gl.uniform1f(locFadeAlpha, effectiveTrail);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-  // 2. Draw elastic springs or subtle bond filaments in 1 GPU call
+  // 2. Elastic springs or bond filaments
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   let activeLines = 0;
   if (spCount > 0) {
     activeLines = Math.min(spCount, MAX_LINES);
@@ -1208,30 +1421,26 @@ function draw() {
     gl.enableVertexAttribArray(locLinePos);
     gl.vertexAttribPointer(locLinePos, 2, gl.FLOAT, false, 0, 0);
     const lc = spCount > 0 ? colRGB[1] : colRGB[0];
-    gl.uniform4f(locLineCol, lc[0] / 255, lc[1] / 255, lc[2] / 255, spCount > 0 ? 0.24 : 0.06);
+    gl.uniform4f(locLineCol, lc[0] / 255, lc[1] / 255, lc[2] / 255, spCount > 0 ? 0.26 : 0.065);
     gl.drawArrays(gl.LINES, 0, activeLines * 2);
   }
 
-  // 3. Pack all 10,000 micro-particles and render in a single gl.POINTS draw call
+  // 3. Single gl.POINTS draw call for all Nact micro-particles (premultiplied alpha)
   const doPhase = PK > 1e-4 || Math.abs(PJ) > 1e-4;
-  let maxS = 0;
-  for (let i = 0; i < N; i += 4) {
-    const s = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
-    if (s > maxS) maxS = s;
-  }
-  speedRef += (Math.max(maxS, 1e-4 * SCALE) - speedRef) * 0.04;
+  speedRef += (Math.max(Math.sqrt(lastMaxS2), 1e-4 * SCALE) - speedRef) * 0.04;
   const invSpeedRef = 1 / speedRef;
-  const baseSize = Math.max(1.8, Math.min(W, H) * 0.0024) * DPR;
+  const scaleSize = Math.sqrt(10000 / Nact);
+  const baseSize = Math.max(1.8, Math.min(W, H) * 0.0024 * scaleSize) * DPR * trailScale;
   const gBase = glowAlpha * 1.4;
 
-  for (let i = 0, o = 0; i < N; i++, o += 5) {
+  for (let i = 0, o = 0; i < Nact; i++, o += 5) {
     const s = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
     const e = s * invSpeedRef;
     const ec = e > 1 ? 1 : e;
     let spark = 0;
     if (doPhase) {
       let f = 0.5 + 0.5 * cth[i];
-      f *= f; f *= f; f *= f; f *= f; f *= f; // rare bioluminescent spark
+      f *= f; f *= f; f *= f; f *= f; f *= f;
       if (f > 0.65) spark = f;
     }
     const qBoost = qGlow[i] * 0.5 + (qs[i] ? 0.14 : 0);
@@ -1242,9 +1451,10 @@ function draw() {
     ptData[o + 4] = gBase * (ec > 0.45 ? ec : 0) + spark * 0.9 + qBoost;
   }
 
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.useProgram(progPt);
   gl.bindBuffer(gl.ARRAY_BUFFER, bufPt);
-  gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptData);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptData.subarray(0, Nact * 5));
   const stride = 20;
   gl.enableVertexAttribArray(locPtPos);
   gl.enableVertexAttribArray(locPtSize);
@@ -1255,21 +1465,45 @@ function draw() {
   gl.vertexAttribPointer(locPtKind, 1, gl.FLOAT, false, stride, 12);
   gl.vertexAttribPointer(locPtBoost, 1, gl.FLOAT, false, stride, 16);
   gl.uniform3fv(locPtPal, palUniform);
-  gl.drawArrays(gl.POINTS, 0, N);
+  gl.drawArrays(gl.POINTS, 0, Nact);
   gl.disableVertexAttribArray(locPtSize);
   gl.disableVertexAttribArray(locPtKind);
   gl.disableVertexAttribArray(locPtBoost);
+
+  // 4. Composite trail FBO + background + vignette to screen
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.disable(gl.BLEND);
+  gl.useProgram(progBlit);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufQuad);
+  gl.enableVertexAttribArray(locBlitPos);
+  gl.vertexAttribPointer(locBlitPos, 2, gl.FLOAT, false, 0, 0);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, trailTex);
+  gl.uniform1i(locBlitTex, 0);
+  gl.uniform3f(locBlitBg, bgRGB[0] / 255, bgRGB[1] / 255, bgRGB[2] / 255);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.enable(gl.BLEND);
 }
 
+// Fixed 60 Hz simulation step (saves 2x CPU on 120 Hz ProMotion displays)
+const STEP_MS = 1000 / 60;
+let accMs = 0;
+let lastRaf = performance.now();
+
 function loop(now) {
-  if (!paused) {
+  const dt = Math.min(100, Math.max(0, now - lastRaf));
+  lastRaf = now;
+  accMs = Math.min(accMs + dt, 2 * STEP_MS);
+  if (!paused && accMs >= STEP_MS) {
+    accMs -= STEP_MS;
+    const t0 = performance.now();
     choreograph();
-    stepDrift(now);
+    stepDrift(STEP_MS);
     compose();
     step();
+    govern(performance.now() - t0, dt);
     draw();
-  } else {
-    lastFrameT = now;
   }
   requestAnimationFrame(loop);
 }
