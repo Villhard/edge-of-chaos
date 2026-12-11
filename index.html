@@ -463,6 +463,7 @@ let kind = new Uint8Array(MAX_N);
 let th = new Float32Array(MAX_N), aiA = new Float32Array(MAX_N);
 let qs = new Uint8Array(MAX_N), qGlow = new Float32Array(MAX_N);
 let colSpark = new Float32Array(MAX_N), bhHit = new Uint32Array(MAX_N);
+let swallowed = new Uint8Array(MAX_N), swallowed2 = new Uint8Array(MAX_N);
 
 let px2 = new Float32Array(MAX_N), py2 = new Float32Array(MAX_N);
 let vx2 = new Float32Array(MAX_N), vy2 = new Float32Array(MAX_N);
@@ -684,21 +685,46 @@ function spawnBlackHole(cx, cy, birthMass) {
   BH.x = cx; BH.y = cy;
   BH.spin = Math.random() < 0.5 ? 1 : -1;
   BH.q = 0; BH.mAcc = 0; BH.eAcc = 0;
-  BH.mTarget = Math.max(20, 0.8 * birthMass);
+  BH.mTarget = Math.max(1200, Nact * 0.45);
   BH.steps = 0; BH.streak = 0; BH.flash = 0;
+  swallowed.fill(0, 0, Nact);
   spCount = 0; spDeg.fill(0);
   setStatus("Singularity");
 }
 
 function triggerBigBang() {
   BH.mode = 2;
-  BH.front = 0;
-  BH.rEnd = Math.min(7 * R_MAX, 0.45);
+  BH.front = 0.015;
+  BH.rEnd = 0.74;
   BH.vSnap = Math.max(VREF, 1e-4);
   BH.rSnap = R_MAX;
   BH.bangId++;
   BH.steps = 0;
   BH.flash = 1.0;
+
+  // Eject all swallowed particles in a multi-shell supernova burst
+  const V = BH.vSnap;
+  const maxBlastV = Math.min(8.5 * V, 0.34 * R_MAX / DT);
+  let ejected = 0;
+  for (let i = 0; i < Nact; i++) {
+    if (!swallowed[i]) continue;
+    swallowed[i] = 0;
+    bhHit[i] = BH.bangId;
+    const ang = (ejected * 2.3999632 + Math.random() * 0.25) % 6.2831853;
+    const shell = 0.32 + 0.68 * Math.pow(Math.random(), 0.65);
+    const spdE = maxBlastV * shell;
+    const r0 = 0.008 + Math.random() * 0.025;
+    let nx = BH.x + Math.cos(ang) * r0;
+    let ny = BH.y + Math.sin(ang) * r0;
+    nx -= Math.floor(nx); ny -= Math.floor(ny);
+    px[i] = nx; py[i] = ny;
+    vx[i] = Math.cos(ang) * spdE - Math.sin(ang) * BH.spin * spdE * 0.14;
+    vy[i] = Math.sin(ang) * spdE + Math.cos(ang) * BH.spin * spdE * 0.14;
+    colSpark[i] = 1.0;
+    qGlow[i] = 0.85;
+    ejected++;
+  }
+
   setStatus("Big Bang");
   nudgeMutation();
 }
@@ -750,19 +776,19 @@ function stepEventDirector() {
   if (BH.mode === 1) {
     BH.steps++;
     const V = Math.max(VREF, 1e-4);
-    BH.q = clamp((BH.mAcc + 0.35 * BH.eAcc / (V * V)) / BH.mTarget, 0, 1);
-    if ((BH.q >= 1 && BH.steps >= 24) || BH.steps >= 180) {
+    BH.q = clamp((BH.mAcc + 0.15 * BH.eAcc / (V * V)) / BH.mTarget, 0, 1);
+    if ((BH.q >= 1 && BH.steps >= 150) || BH.steps >= 340) {
       triggerBigBang();
     }
     return;
   }
   if (BH.mode === 2) {
     BH.steps++;
-    BH.front += 0.45 * BH.rSnap;
-    BH.flash *= 0.78;
-    if (BH.front > BH.rEnd + BH.rSnap) {
+    BH.front += 0.022;
+    BH.flash *= 0.84;
+    if (BH.front > BH.rEnd + 0.06) {
       BH.mode = 0;
-      BH.cooldown = 1200;
+      BH.cooldown = 1400;
       EV.nextT = simT + 65 + Math.random() * 85;
     }
     return;
@@ -1088,6 +1114,8 @@ function respawn() {
   aiA.fill(0);
   qs.fill(0);
   qGlow.fill(0);
+  swallowed.fill(0);
+  BH.mode = 0;
   for (let i = 0; i < MAX_N; i++) {
     px[i] = Math.random();
     py[i] = Math.random();
@@ -1327,6 +1355,7 @@ function sortParticles() {
   const cells = G * G;
   oCount.fill(0, 0, cells);
   for (let i = 0; i < Nact; i++) {
+    if (swallowed[i]) continue;
     let gx = (px[i] * G) | 0, gy = (py[i] * G) | 0;
     if (gx >= G) gx = G - 1;
     if (gy >= G) gy = G - 1;
@@ -1338,17 +1367,24 @@ function sortParticles() {
     oCur[c] = sum;
     sum += oCount[c];
   }
+  let swDst = sum;
   for (let i = 0; i < Nact; i++) {
-    let gx = (px[i] * G) | 0, gy = (py[i] * G) | 0;
-    if (gx >= G) gx = G - 1;
-    if (gy >= G) gy = G - 1;
-    const dst = oCur[gy * G + gx]++;
+    let dst;
+    if (swallowed[i]) {
+      dst = swDst++;
+    } else {
+      let gx = (px[i] * G) | 0, gy = (py[i] * G) | 0;
+      if (gx >= G) gx = G - 1;
+      if (gy >= G) gy = G - 1;
+      dst = oCur[gy * G + gx]++;
+    }
     oldToNew[i] = dst;
     px2[dst] = px[i]; py2[dst] = py[i];
     vx2[dst] = vx[i]; vy2[dst] = vy[i];
     kind2[dst] = kind[i]; th2[dst] = th[i];
     aiA2[dst] = aiA[i]; qs2[dst] = qs[i]; qGlow2[dst] = qGlow[i];
     colSpark2[dst] = colSpark[i]; bhHit2[dst] = bhHit[i];
+    swallowed2[dst] = swallowed[i];
   }
   let t;
   t = px; px = px2; px2 = t;
@@ -1362,6 +1398,7 @@ function sortParticles() {
   t = qGlow; qGlow = qGlow2; qGlow2 = t;
   t = colSpark; colSpark = colSpark2; colSpark2 = t;
   t = bhHit; bhHit = bhHit2; bhHit2 = t;
+  t = swallowed; swallowed = swallowed2; swallowed2 = t;
 
   for (let e = 0; e < spCount; e++) {
     spA[e] = oldToNew[spA[e]];
@@ -1680,18 +1717,18 @@ function step() {
   const invRho0 = 1 / (Nact * Math.PI * convR2);
   const on = qOn - 0.55 * C.storm;
   const V = Math.max(VREF, 1e-4);
-  const maxV = Math.min(6 * V, 0.25 * R_MAX / DT);
+  const maxV = BH.mode === 2 ? Math.min(9 * V, 0.36 * R_MAX / DT) : Math.min(6 * V, 0.25 * R_MAX / DT);
   const maxV2 = maxV * maxV;
 
   // Precompute active cosmic event constants
   const bhAccrete = BH.mode === 1;
   const bhBang = BH.mode === 2;
-  const bhH = bhAccrete ? R_MAX * (0.30 + 0.35 * BH.q) : 0;
+  const bhH = bhAccrete ? (0.018 + 0.056 * BH.q) : 0;
   const bhH2 = bhH * bhH;
-  const bhR = Math.min(5 * R_MAX, 0.30), bhR2 = bhR * bhR;
-  const bhSoft2 = (0.5 * bhH) * (0.5 * bhH);
+  const bhR = 0.44 + 0.16 * BH.q, bhR2 = bhR * bhR;
+  const bhSoft2 = (0.35 * bhH) * (0.35 * bhH) + 1e-5;
   let bhCaptured = 0;
-  const bangReach = bhBang ? BH.front + 0.4 * BH.rSnap : 0;
+  const bangReach = bhBang ? BH.front + 0.04 : 0;
   const bangReach2 = bangReach * bangReach;
 
   const doChladni = EV.active === "chladni" && EV.cEnv > 0.01;
@@ -1702,6 +1739,10 @@ function step() {
   let maxS2 = 1e-10;
 
   for (let i = 0; i < Nact; i++) {
+    if (swallowed[i]) {
+      px[i] = BH.x; py[i] = BH.y; vx[i] = 0; vy[i] = 0;
+      continue;
+    }
     let xi = px[i], yi = py[i];
     const ki = kind[i];
     const invRi = invRK[ki];
@@ -1771,32 +1812,31 @@ function step() {
       nvy += kAl * (SVY[i] - SW[i] * vy[i]);
     }
 
-    // Black Hole accretion pull & horizon capture
+    // Massive Black Hole accretion vortex & true horizon swallowing
     if (bhAccrete) {
       let rx = xi - BH.x, ry = yi - BH.y;
       if (rx > 0.5) rx -= 1; else if (rx < -0.5) rx += 1;
       if (ry > 0.5) ry -= 1; else if (ry < -0.5) ry += 1;
       const d2 = rx * rx + ry * ry;
-      if (d2 < bhH2 && bhCaptured < 8) {
+      if (d2 < bhH2 && bhCaptured < 120) {
         bhCaptured++;
+        swallowed[i] = 1;
         const m = massK[ki];
         BH.mAcc += m;
         BH.eAcc += 0.5 * m * (nvx * nvx + nvy * nvy);
-        const ang = Math.random() * 6.2831853;
-        const rOut = bhR + 0.5 * R_MAX;
-        xi = BH.x + Math.cos(ang) * rOut;
-        yi = BH.y + Math.sin(ang) * rOut;
-        nvx = -Math.sin(ang) * BH.spin * 0.3 * V;
-        nvy =  Math.cos(ang) * BH.spin * 0.3 * V;
+        px[i] = BH.x; py[i] = BH.y;
+        vx[i] = 0; vy[i] = 0;
         qs[i] = 0; qGlow[i] = 0; colSpark[i] = 0;
+        continue;
       } else if (d2 < bhR2) {
         const d = Math.sqrt(d2);
         const invU = 1 / Math.sqrt(d2 + bhSoft2);
         const ux = rx * invU, uy = ry * invU;
-        const ff = (1 - d / bhR);
-        const vf = V * ff * ff;
-        nvx += vf * (-0.55 * ux - 0.38 * BH.spin * uy);
-        nvy += vf * (-0.55 * uy + 0.38 * BH.spin * ux);
+        const ff = 1 - d / bhR;
+        const vf = V * (0.35 + 1.55 * ff * ff) * (0.75 + 0.55 * BH.q);
+        nvx += vf * (-1.25 * ux - 0.85 * BH.spin * uy);
+        nvy += vf * (-1.25 * uy + 0.85 * BH.spin * ux);
+        if (d < bhH * 2.4 && 0.75 > qGlow[i]) qGlow[i] = 0.75;
       }
     } else if (bhBang && bhHit[i] !== BH.bangId) {
       let rx = xi - BH.x, ry = yi - BH.y;
@@ -1809,8 +1849,8 @@ function step() {
         let ux, uy;
         if (d > 1e-6) { ux = rx / d; uy = ry / d; }
         else { const a = (i * 2.3999632) % 6.2831853; ux = Math.cos(a); uy = Math.sin(a); }
-        const falloff = clamp(1 - 0.75 * d / BH.rEnd, 0.15, 1);
-        const blast = 3.5 * BH.vSnap * falloff;
+        const falloff = clamp(1 - 0.65 * d / BH.rEnd, 0.2, 1);
+        const blast = 5.2 * BH.vSnap * falloff;
         nvx += ux * blast;
         nvy += uy * blast;
         colSpark[i] = 1.0;
@@ -1945,7 +1985,9 @@ function draw() {
 
   // Fade previous trail cleanly via multiplicative blend (modulated by rare events)
   let effectiveTrail = clamp(trailAlpha + 0.06 * C.storm, 0.06, 0.24);
-  if (EV.active === "eclipse") {
+  if (BH.mode === 2 && BH.steps < 45) {
+    effectiveTrail *= 0.42; // long glowing supernova rays during Big Bang
+  } else if (EV.active === "eclipse") {
     effectiveTrail = effectiveTrail * (1 - EV.eEnv) + 0.028 * EV.eEnv + (EV.t > 8.5 && EV.t < 9.8 ? 0.05 : 0);
   } else if (EV.active === "chladni") {
     effectiveTrail *= (1 - 0.28 * EV.cEnv);
@@ -1996,6 +2038,10 @@ function draw() {
   const gBase = glowAlpha * 1.4 * eBoostMul;
 
   for (let i = 0, o = 0; i < Nact; i++, o += 5) {
+    if (swallowed[i]) {
+      ptData[o] = BH.x; ptData[o + 1] = BH.y; ptData[o + 2] = 0; ptData[o + 3] = 0; ptData[o + 4] = 0;
+      continue;
+    }
     const s = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
     const e = s * invSpeedRef;
     const ec = e > 1 ? 1 : e;
@@ -2032,9 +2078,9 @@ function draw() {
   gl.disableVertexAttribArray(locPtKind);
   gl.disableVertexAttribArray(locPtBoost);
 
-  // Erase trail inside black hole event horizon
+  // Erase trail inside massive black hole event horizon
   if (BH.mode === 1) {
-    const h = R_MAX * (0.30 + 0.35 * BH.q);
+    const h = 0.018 + 0.056 * BH.q;
     gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
     drawDisc(BH.x, BH.y, h, 0, 0, 0, 1.0);
   }
@@ -2054,26 +2100,34 @@ function draw() {
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   gl.enable(gl.BLEND);
 
-  // 5. Overlay crisp cosmic event geometry (Black Hole void & accretion arcs / Big Bang ring)
+  // 5. Overlay crisp cosmic event geometry (Massive Black Hole void & accretion arcs / Supernova Big Bang)
   if (BH.mode === 1) {
-    const h = R_MAX * (0.30 + 0.35 * BH.q);
+    const jitter = BH.q > 0.78 ? (Math.sin(BH.steps * 1.9) * 0.004 * (BH.q - 0.78) * 4.5) : 0;
+    const h = (0.018 + 0.056 * BH.q) + jitter;
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    drawDisc(BH.x, BH.y, h * 0.96, 0.005, 0.008, 0.014, 0.98);
+    drawDisc(BH.x, BH.y, h * 0.96, 0.002, 0.004, 0.008, 0.99);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-    const spinA = BH.steps * 0.09 * BH.spin;
-    const bright = 0.35 + 0.60 * BH.q;
+    const spinA = BH.steps * 0.11 * BH.spin;
+    const bright = 0.40 + 0.60 * BH.q;
+    const hot = clamp((BH.q - 0.65) * 2.8, 0, 1);
     const c1 = colRGB[0], c2 = colRGB[2];
-    drawRing(BH.x, BH.y, h * 0.96, h * 1.18, 0, 6.2831853, c2[0] / 255, c2[1] / 255, c2[2] / 255, bright * 0.45);
-    drawRing(BH.x, BH.y, h * 1.04, h * 1.38, spinA, spinA + 2.2, c1[0] / 255, c1[1] / 255, c1[2] / 255, bright * 0.78);
-    drawRing(BH.x, BH.y, h * 1.12, h * 1.52, spinA + 3.1, spinA + 4.9, 1.0, 0.94, 0.82, bright * 0.65);
+    drawRing(BH.x, BH.y, h * 0.96, h * 1.16, 0, 6.2831853, c2[0] / 255, c2[1] / 255, c2[2] / 255, bright * 0.55);
+    drawRing(BH.x, BH.y, h * 1.02, h * 1.38, spinA, spinA + 2.6, c1[0] / 255, c1[1] / 255, c1[2] / 255, bright * 0.85);
+    drawRing(BH.x, BH.y, h * 1.12, h * 1.62, spinA + 3.0, spinA + 5.1, 1.0, 0.92, 0.78, bright * 0.72);
+    if (hot > 0.02) {
+      drawRing(BH.x, BH.y, h * 0.88, h * 1.12, 0, 6.2831853, 1.0, 0.98, 0.95, hot * 0.85);
+    }
   } else if (BH.mode === 2) {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-    const fade = clamp(1 - BH.front / (BH.rEnd + BH.rSnap), 0, 1);
-    const rOut = BH.front + 0.25 * BH.rSnap;
-    const rIn = Math.max(0.002, rOut - 0.55 * BH.rSnap * (0.4 + 0.6 * fade));
-    drawRing(BH.x, BH.y, rIn, rOut, 0, 6.2831853, 1.0, 0.96, 0.88, fade * 0.72);
-    if (BH.flash > 0.04) {
-      drawDisc(BH.x, BH.y, BH.rSnap * (0.8 + 1.2 * (1 - BH.flash)), 1.0, 0.98, 0.92, BH.flash * 0.85);
+    const fade = clamp(1 - BH.front / (BH.rEnd + 0.06), 0, 1);
+    const rOut = BH.front + 0.016;
+    const rIn = Math.max(0.002, rOut - 0.036 * (0.35 + 0.65 * fade));
+    const c1 = colRGB[1];
+    // Outer white-hot shock front + inner plasma corona
+    drawRing(BH.x, BH.y, rIn, rOut, 0, 6.2831853, 1.0, 0.97, 0.90, fade * 0.85);
+    drawRing(BH.x, BH.y, Math.max(0.001, rIn * 0.76), rIn, 0, 6.2831853, c1[0] / 255, c1[1] / 255, c1[2] / 255, fade * 0.45);
+    if (BH.flash > 0.03) {
+      drawDisc(BH.x, BH.y, 0.03 + 0.14 * (1 - BH.flash), 1.0, 0.98, 0.94, BH.flash * 0.92);
     }
   }
 }
@@ -2114,6 +2168,7 @@ window.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
   if (e.key === " ") { e.preventDefault(); togglePause(); }
   else if (e.key === "m" || e.key === "M") nudgeMutation();
+  else if (e.key === "b" || e.key === "B") { if (BH.mode === 0) { EV.active = null; spawnBlackHole(0.5, 0.5, Nact * 0.35); } }
   else if (e.key === "r" || e.key === "R") respawn();
 });
 
